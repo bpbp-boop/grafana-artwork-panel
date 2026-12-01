@@ -1,0 +1,4 @@
+{
+  "search": {"total":1,"objectIDs":[789]},
+  "get": {"objectID":789,"isPublicDomain":true,"primaryImage":"https://images.metmuseum.org/CRDImages/ep/original/example.jpg","title":"River Town","objectName":"Painting","objectDate":"ca. 1750","objectBeginDate":1745,"objectEndDate":1755,"medium":"Oil on canvas","artistDisplayName":"John Example","artistNationality":"British","culture":"British","period":"Georgian","classification":"Paintings","department":"European Paintings","creditLine":"Bequest of Example","objectURL":"https://www.metmuseum.org/art/collection/search/789","country":"England","region":"Europe","tags":[{"term":"river"},{"term":"town"}]}
+}

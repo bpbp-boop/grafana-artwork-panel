@@ -1,0 +1,14 @@
+dist/
+release/
+coverage/
+playwright-report/
+test-results/
+*.coverprofile
+*.test
+*.exe
+.DS_Store
+node_modules/
+
+# Local Go build caches
+.tmp-go-cache/
+.tmp-go-cache-single/

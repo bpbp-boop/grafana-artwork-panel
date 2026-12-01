@@ -1,0 +1,47 @@
+{
+  "version": "1",
+  "terms": [
+    {"id":"maritime","parents":[],"synonyms":["marine","seascape","sea","ocean"]},
+    {"id":"harbour","parents":["maritime"],"synonyms":["harbor","port","marina","dock","docks","quay"]},
+    {"id":"vessel","parents":["maritime"],"synonyms":["ship","ships","boat","boats","frigate","barque","steamer","sailing vessel"]},
+    {"id":"shipwreck","parents":["maritime"],"synonyms":["wreck","shipwrecked","wrecked vessel"]},
+    {"id":"settlement","parents":[],"synonyms":["built environment"]},
+    {"id":"city","parents":["settlement"],"synonyms":["cities","cityscape","urban"]},
+    {"id":"town","parents":["settlement"],"synonyms":["towns","townscape"]},
+    {"id":"village","parents":["settlement"],"synonyms":["villages"]},
+    {"id":"landscape","parents":[],"synonyms":["landscapes","scenery","countryside"]},
+    {"id":"coast","parents":["landscape","maritime"],"synonyms":["coastal","coastline","shore","shoreline","beach"]},
+    {"id":"mountain","parents":["landscape"],"synonyms":["mountains","mountainous","alps"]},
+    {"id":"river","parents":["landscape"],"synonyms":["rivers","riverbank","stream"]},
+    {"id":"pastoral","parents":["landscape"],"synonyms":["pasture","rural"]},
+    {"id":"architecture","parents":[],"synonyms":["architectural","building","buildings","church exterior"]},
+    {"id":"portrait","parents":[],"synonyms":["portraits","self portrait","self-portrait","bust portrait"]},
+    {"id":"still-life","parents":[],"synonyms":["still life","stilllife","nature morte"]},
+    {"id":"animal","parents":[],"synonyms":["animals","wildlife","fauna"]},
+    {"id":"historical-scene","parents":[],"synonyms":["history painting","historical","historic event"]},
+    {"id":"religious","parents":[],"synonyms":["religion","sacred","saint","saints"]},
+    {"id":"biblical","parents":["religious"],"synonyms":["bible","old testament","new testament","christ"]},
+    {"id":"devotional","parents":["religious"],"synonyms":["devotion","altarpiece","icon"]},
+    {"id":"mythological","parents":[],"synonyms":["mythology","myth","classical mythology","greek gods","roman gods"]}
+  ],
+  "presets": {
+    "landscape":["landscape"],
+    "maritime":["maritime"],
+    "ships":["vessel"],
+    "harbours-and-ports":["harbour"],
+    "cities-and-towns":["city","town"],
+    "architecture":["architecture"],
+    "portraits":["portrait"],
+    "still-life":["still-life"],
+    "animals":["animal"],
+    "historical-scenes":["historical-scene"]
+  },
+  "regions": {
+    "africa":["DZ","AO","BJ","BW","BF","BI","CV","CM","CF","TD","KM","CD","CG","CI","DJ","EG","GQ","ER","SZ","ET","GA","GM","GH","GN","GW","KE","LS","LR","LY","MG","MW","ML","MR","MU","MA","MZ","NA","NE","NG","RW","ST","SN","SC","SL","SO","ZA","SS","SD","TZ","TG","TN","UG","ZM","ZW"],
+    "asia":["AF","AM","AZ","BH","BD","BT","BN","KH","CN","CY","GE","IN","ID","IR","IQ","IL","JP","JO","KZ","KW","KG","LA","LB","MY","MV","MN","MM","NP","KP","OM","PK","PS","PH","QA","SA","SG","KR","LK","SY","TW","TJ","TH","TL","TR","TM","AE","UZ","VN","YE"],
+    "europe":["AL","AD","AT","BY","BE","BA","BG","HR","CZ","DK","EE","FI","FR","DE","GR","HU","IS","IE","IT","LV","LI","LT","LU","MT","MD","MC","ME","NL","MK","NO","PL","PT","RO","RU","SM","RS","SK","SI","ES","SE","CH","UA","GB","VA"],
+    "north-america":["AG","BS","BB","BZ","CA","CR","CU","DM","DO","SV","GD","GT","HT","HN","JM","MX","NI","PA","KN","LC","VC","TT","US"],
+    "south-america":["AR","BO","BR","CL","CO","EC","GY","PY","PE","SR","UY","VE"],
+    "oceania":["AU","FJ","KI","MH","FM","NR","NZ","PW","PG","WS","SB","TO","TV","VU"]
+  }
+}

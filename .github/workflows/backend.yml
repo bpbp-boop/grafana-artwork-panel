@@ -1,0 +1,37 @@
+name: Backend
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify module files
+        run: go mod tidy && git diff --exit-code -- go.mod go.sum
+      - name: Vet
+        run: go vet ./cmd/... ./data/... ./internal/... ./pkg/... ./tests/soak
+      - name: Test
+        run: go test -race -coverprofile=coverage.out ./cmd/... ./data/... ./internal/... ./pkg/... ./tests/soak
+      - name: Build unsigned internal backend
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: go build -buildvcs=false -trimpath -ldflags="-s -w -buildid=" -o dist/gpx_boden_artwork_app_linux_amd64 ./cmd/artwork-backend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-linux-amd64-unsigned
+          path: dist/gpx_boden_artwork_app_linux_amd64
+          if-no-files-found: error

@@ -1,0 +1,22 @@
+{
+  "type": "panel",
+  "name": "Artwork",
+  "id": "boden-artwork-panel",
+  "info": {
+    "description": "Rotating artwork from open museum collections.",
+    "author": { "name": "boden" },
+    "keywords": ["art", "museum", "open access"],
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [
+      { "name": "Documentation", "url": "https://github.com/boden/grafana-artwork-panel" },
+      { "name": "License", "url": "https://www.apache.org/licenses/LICENSE-2.0" }
+    ],
+    "version": "0.1.0",
+    "updated": "2026-09-02"
+  },
+  "dependencies": { "grafanaDependency": ">=12.3.0" },
+  "skipDataQuery": true
+}

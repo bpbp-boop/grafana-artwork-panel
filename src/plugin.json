@@ -1,0 +1,29 @@
+{
+  "type": "app",
+  "name": "Artwork",
+  "id": "boden-artwork-app",
+  "info": {
+    "description": "A no-datasource rotating artwork panel backed by open museum collections.",
+    "author": { "name": "boden" },
+    "keywords": ["art", "museum", "open access", "wallboard"],
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [
+      { "name": "Documentation", "url": "https://github.com/boden/grafana-artwork-panel" }
+    ],
+    "screenshots": [
+      { "name": "Artwork picker and editor", "path": "docs/images/grafana13-artwork-picker-editor.png" },
+      { "name": "Rendered artwork panel", "path": "docs/images/grafana13-artwork-rendered-panel.png" }
+    ],
+    "version": "0.1.0",
+    "updated": "2026-09-02"
+  },
+  "dependencies": { "grafanaDependency": ">=12.3.0" },
+  "includes": [
+    { "type": "panel", "name": "Artwork", "path": "panel/plugin.json" }
+  ],
+  "backend": true,
+  "executable": "gpx_boden_artwork_app"
+}
