@@ -122,7 +122,7 @@ type record struct {
 	ImageIIIFID    string       `json:"image_iiif_id"`
 	PublicDomain   *bool        `json:"public_domain"`
 	Rights         string       `json:"rights"`
-	CreditLine     string       `json:"credit_line"`
+	CreditLine     stringsValue `json:"credit_line"`
 	Width          int          `json:"image_width"`
 	Height         int          `json:"image_height"`
 }
@@ -264,7 +264,7 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 	if len(canonicalTypes) == 0 {
 		canonicalTypes = unique(types)
 	}
-	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: first(unique(creators)), ArtistCountries: unique(countries), ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: dateDisplay, YearEarliest: earliest, YearLatest: latest, WorkTypes: canonicalTypes, Media: media, Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: []string{}, Styles: []string{}, PublicDomain: public, Rights: rights, SourceURL: "https://open.smk.dk/en/artwork/image/" + url.PathEscape(id), Attribution: "SMK — National Gallery of Denmark" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageIIIF, ProviderAssetID: id, Width: source.Width, Height: source.Height, AltText: title}}
+	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: first(unique(creators)), ArtistCountries: unique(countries), ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: dateDisplay, YearEarliest: earliest, YearLatest: latest, WorkTypes: canonicalTypes, Media: media, Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: []string{}, Styles: []string{}, PublicDomain: public, Rights: rights, SourceURL: "https://open.smk.dk/en/artwork/image/" + url.PathEscape(id), Attribution: "SMK — National Gallery of Denmark" + credit(first(source.CreditLine)), Image: artwork.ImageDescriptor{Kind: artwork.ImageIIIF, ProviderAssetID: id, Width: source.Width, Height: source.Height, AltText: title}}
 	item.Image.SetUpstreamURL(image)
 	return item, item.Validate() == nil
 }

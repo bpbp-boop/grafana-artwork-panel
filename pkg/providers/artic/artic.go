@@ -85,8 +85,7 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 	query := url.Values{"page": {providers.Int(page)}, "limit": {providers.Int(limit)}, "fields": {fields}}
 	if filter.PublicDomainOnly {
 		query.Set("query[term][is_public_domain]", "true")
-	}
-	if len(filter.WorkTypes) == 1 {
+	} else if len(filter.WorkTypes) == 1 {
 		if typeID := mapArticTypeID(filter.WorkTypes[0]); typeID != "" {
 			query.Set("query[term][artwork_type_id]", typeID)
 		}

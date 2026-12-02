@@ -69,15 +69,29 @@ type record struct {
 
 func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor providers.Cursor) (providers.Page, error) {
 	offset := providers.OffsetCursor(cursor)
-	query := url.Values{"hasImages": {"true"}}
+	batchSize := providers.PageSize(filter.CatalogLimit)
+	if batchSize > 12 {
+		batchSize = 12
+	}
+	query := url.Values{
+		"hasImages": {"true"},
+		"offset":    {strconv.Itoa(offset)},
+		"limit":     {strconv.Itoa(batchSize)},
+	}
 	if filter.PublicDomainOnly {
 		query.Set("isPublicDomain", "true")
 	}
-	if filter.YearMin != nil {
-		query.Set("dateBegin", strconv.Itoa(*filter.YearMin))
-	}
-	if filter.YearMax != nil {
-		query.Set("dateEnd", strconv.Itoa(*filter.YearMax))
+	if filter.YearMin != nil || filter.YearMax != nil {
+		dateBegin := -3000
+		if filter.YearMin != nil {
+			dateBegin = *filter.YearMin
+		}
+		dateEnd := 2100
+		if filter.YearMax != nil {
+			dateEnd = *filter.YearMax
+		}
+		query.Set("dateBegin", strconv.Itoa(dateBegin))
+		query.Set("dateEnd", strconv.Itoa(dateEnd))
 	}
 	if medium := mapMetMedia(filter.WorkTypes); medium != "" {
 		query.Set("medium", medium)
@@ -89,21 +103,22 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 		query.Set("q", providers.SplitTerms(terms))
 	}
 	var search searchResponse
-	if err := a.client.GetJSON(ctx, "/public/collection/v1/search", query, &search); err != nil {
+	if err := a.client.GetJSON(ctx, "/public/collection/v1.1/search", query, &search); err != nil {
 		return providers.Page{}, err
 	}
-	if offset > len(search.ObjectIDs) {
-		offset = len(search.ObjectIDs)
+	slice := search.ObjectIDs
+	if len(slice) > batchSize {
+		// Handle fixtures/mocks that return the full unpaginated ID list.
+		if offset >= len(slice) {
+			slice = nil
+		} else {
+			end := offset + batchSize
+			if end > len(slice) {
+				end = len(slice)
+			}
+			slice = slice[offset:end]
+		}
 	}
-	batchSize := providers.PageSize(filter.CatalogLimit)
-	if batchSize > 12 {
-		batchSize = 12
-	}
-	end := offset + batchSize
-	if end > len(search.ObjectIDs) {
-		end = len(search.ObjectIDs)
-	}
-	slice := search.ObjectIDs[offset:end]
 	fetched := make([]artwork.Artwork, len(slice))
 	valid := make([]bool, len(slice))
 	var wg sync.WaitGroup
@@ -136,8 +151,9 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 		}
 	}
 	var next *providers.Cursor
-	if end < len(search.ObjectIDs) {
-		next = &providers.Cursor{Offset: end}
+	nextOffset := offset + len(slice)
+	if len(slice) > 0 && nextOffset < search.Total {
+		next = &providers.Cursor{Offset: nextOffset}
 	}
 	return providers.Page{Artworks: items, Next: next, EstimatedTotal: search.Total}, nil
 }

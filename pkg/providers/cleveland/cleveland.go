@@ -174,15 +174,19 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 	}
 	id := strconv.Itoa(source.ID)
 	artist := ""
-	countries := []string{}
+	originHints := append([]string{}, source.Culture...)
 	for _, creator := range source.Creators {
 		if artist == "" && (creator.Role == "" || strings.Contains(strings.ToLower(creator.Role), "artist")) {
 			artist = creator.Description
 		}
-		if code := nationalityCode(creator.Nationality); code != "" {
-			countries = append(countries, code)
+		if creator.Nationality != "" {
+			originHints = append(originHints, creator.Nationality)
+		}
+		if creator.Description != "" {
+			originHints = append(originHints, creator.Description)
 		}
 	}
+	countries := artwork.CountryCodes(originHints...)
 	earliest, latest := artwork.ParseDate(source.CreationDate)
 	public := source.OpenAccess || strings.EqualFold(source.ShareLicense, "CC0")
 	subjects := a.taxonomy.Canonicalize(append(append([]string{}, source.Topics...), source.Department))

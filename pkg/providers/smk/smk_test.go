@@ -10,7 +10,7 @@ import (
 	"github.com/boden/grafana-artwork-panel/pkg/providers"
 )
 
-const currentRecord = `{"items":[{"id":"1170000001_object","object_number":"KKS5261","titles":[{"title":"Augustus"}],"artist":["Antonio da Trento"],"production":[{"creator":"Trento, Antonio da","creator_nationality":"Italiensk"}],"production_date":[{"start":"1500-01-01T00:00:00.000Z","end":"1550-01-01T00:00:00.000Z","period":"1500-1550"}],"object_names":[{"name":"Grafik"}],"techniques":["Clairobscur"],"public_domain":true,"rights":"https://creativecommons.org/publicdomain/mark/1.0/","image_iiif_id":"https://iip.smk.dk/iiif/jp2/example.jp2","image_width":4992,"image_height":6287}]}`
+const currentRecord = `{"items":[{"id":"1170000001_object","object_number":"KKS5261","titles":[{"title":"Augustus"}],"artist":["Antonio da Trento"],"production":[{"creator":"Trento, Antonio da","creator_nationality":"Italiensk"}],"production_date":[{"start":"1500-01-01T00:00:00.000Z","end":"1550-01-01T00:00:00.000Z","period":"1500-1550"}],"object_names":[{"name":"Grafik"}],"techniques":["Clairobscur"],"credit_line":["Gift of the Royal Collection"],"public_domain":true,"rights":"https://creativecommons.org/publicdomain/mark/1.0/","image_iiif_id":"https://iip.smk.dk/iiif/jp2/example.jp2","image_width":4992,"image_height":6287}]}`
 
 type currentClient struct {
 	path  string

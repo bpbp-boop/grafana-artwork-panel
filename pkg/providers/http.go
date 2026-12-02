@@ -72,6 +72,8 @@ func (c *APIClient) GetJSON(ctx context.Context, path string, query url.Values, 
 		return err
 	}
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "GrafanaArtworkPanel/0.2 (+https://github.com/bpbp-boop/grafana-artwork-panel)")
+	request.Header.Set("AIC-User-Agent", "grafana-artwork-panel (https://github.com/bpbp-boop/grafana-artwork-panel)")
 	response, err := c.HTTP.Do(request)
 	if err != nil {
 		status = "transport_error"
