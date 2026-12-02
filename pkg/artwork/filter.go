@@ -12,8 +12,9 @@ import (
 )
 
 const DefaultCatalogLimit = 5000
+const MaxCatalogLimit = 20000
 
-var DefaultProviders = []string{"cleveland", "smk", "artic", "met", "vam"}
+var DefaultProviders = []string{"cleveland", "smk", "artic", "met", "vam", "aus-heritage", "nga", "wikimedia-classics"}
 
 type DateMode string
 type IncludeMatch string
@@ -32,6 +33,7 @@ type Filter struct {
 	ExcludeTags          []string           `json:"excludeTags,omitempty"`
 	ExcludeReligious     bool               `json:"excludeReligious,omitempty"`
 	ExcludeMythological  bool               `json:"excludeMythological,omitempty"`
+	ExcludePortraits     bool               `json:"excludePortraits,omitempty"`
 	ArtistInclude        []string           `json:"artistInclude,omitempty"`
 	ArtistExclude        []string           `json:"artistExclude,omitempty"`
 	ArtistCountries      []string           `json:"artistCountries,omitempty"`
@@ -90,8 +92,8 @@ func (f Filter) Canonical() (Filter, error) {
 	if f.CatalogLimit == 0 {
 		f.CatalogLimit = DefaultCatalogLimit
 	}
-	if f.CatalogLimit < 1 || f.CatalogLimit > DefaultCatalogLimit {
-		return Filter{}, fmt.Errorf("catalogLimit must be between 1 and %d", DefaultCatalogLimit)
+	if f.CatalogLimit < 1 || f.CatalogLimit > MaxCatalogLimit {
+		return Filter{}, fmt.Errorf("catalogLimit must be between 1 and %d", MaxCatalogLimit)
 	}
 	if f.YearMin != nil && f.YearMax != nil && *f.YearMin > *f.YearMax {
 		return Filter{}, fmt.Errorf("yearMin cannot exceed yearMax")
@@ -136,8 +138,12 @@ func (f Filter) Matches(a Artwork) bool {
 	if f.PublicDomainOnly && (a.PublicDomain == nil || !*a.PublicDomain) {
 		return false
 	}
-	if len(f.WorkTypes) > 0 && !intersects(f.WorkTypes, normalizedSet(a.WorkTypes)) {
-		return false
+	if len(f.WorkTypes) > 0 {
+		canonicalTypes := CanonicalWorkTypes(a.WorkTypes, a.Media)
+		allTypes := append(normalizedSet(a.WorkTypes), canonicalTypes...)
+		if !intersects(f.WorkTypes, allTypes) {
+			return false
+		}
 	}
 	if !matchDate(f, a) || !matchImage(f, a.Image) {
 		return false
@@ -167,10 +173,13 @@ func (f Filter) Matches(a Artwork) bool {
 			return false
 		}
 	}
-	if intersects(tags, f.ExcludeTags) {
+	if f.ExcludePortraits && LooksLikePortrait(a) {
 		return false
 	}
-	if f.ExcludeReligious && intersects(tags, []string{"religious", "biblical", "devotional"}) {
+	if matchesExcludedTags(a, f.ExcludeTags, tags) {
+		return false
+	}
+	if f.ExcludeReligious && (intersects(tags, []string{"religious", "biblical", "devotional"}) || looksReligiousTitle(a.Title)) {
 		return false
 	}
 	if f.ExcludeMythological && intersects(tags, []string{"mythological"}) {
@@ -187,20 +196,88 @@ func (f Filter) MatchesProviderResult(a Artwork) bool {
 	return f.Matches(a)
 }
 
+var defaultTaxonomyCache = DefaultTaxonomy()
+
 func matchesAnySubject(a Artwork, subjects, tags []string) bool {
 	if len(subjects) == 0 {
 		return true
 	}
+	expanded := defaultTaxonomyCache.MatchTerms(subjects)
 	values := append([]string{a.Title}, tags...)
-	for _, subject := range subjects {
+	for _, subject := range expanded {
 		needle := normalizedSearchText(subject)
+		if needle == "" {
+			continue
+		}
 		for _, value := range values {
-			if needle != "" && strings.Contains(normalizedSearchText(value), needle) {
+			haystack := normalizedSearchText(value)
+			if containsWordOrPhrase(haystack, needle) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func matchesExcludedTags(a Artwork, excludeTags, tags []string) bool {
+	if len(excludeTags) == 0 {
+		return false
+	}
+	if intersects(tags, excludeTags) {
+		return true
+	}
+	expanded := defaultTaxonomyCache.MatchTerms(excludeTags)
+	if intersects(tags, expanded) {
+		return true
+	}
+	for _, term := range expanded {
+		if term == "portrait" && LooksLikePortrait(a) {
+			return true
+		}
+	}
+	title := normalizedSearchText(a.Title)
+	for _, raw := range excludeTags {
+		needle := normalizedSearchText(raw)
+		if len(needle) >= 4 && containsWordOrPhrase(title, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksReligiousTitle(title string) bool {
+	t := normalizedSearchText(title)
+	if t == "" {
+		return false
+	}
+	for _, phrase := range []string{
+		"madonna", "virgin and child", "crucifixion", "annunciation",
+		"nativity", "resurrection", "ascension", "last supper",
+		"saint ", "st. ", "jesus ", "christ ", "baptism of christ",
+		"adoration of the", "deposition", "pieta", "altarpiece",
+	} {
+		if strings.Contains(t, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsWordOrPhrase(haystack, needle string) bool {
+	if needle == "" || haystack == "" {
+		return false
+	}
+	if haystack == needle {
+		return true
+	}
+	// Require word boundaries for short terms so "sea" doesn't match "season"
+	// or "art" doesn't match "portrait".
+	if len(needle) <= 5 {
+		paddedHaystack := " " + haystack + " "
+		paddedNeedle := " " + needle + " "
+		return strings.Contains(paddedHaystack, paddedNeedle)
+	}
+	return strings.Contains(haystack, needle)
 }
 
 func normalizedSearchText(value string) string {

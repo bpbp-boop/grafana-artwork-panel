@@ -5,7 +5,15 @@ export type Transition = 'none' | 'crossfade';
 export type ImageFit = 'contain' | 'cover' | 'natural';
 export type MetadataPlacement = 'bottom' | 'top' | 'overlay';
 export type ContrastMode = 'auto' | 'light' | 'dark';
-export type Orientation = 'any' | 'landscape' | 'portrait' | 'square';
+export type Orientation = 'any' | 'auto' | 'landscape' | 'portrait' | 'square';
+export type CuratedPreset =
+  | 'custom'
+  | 'classic-views'
+  | 'historic-australia'
+  | 'maritime-ships'
+  | 'portraits-figures'
+  | 'still-life-botanical'
+  | 'open-gallery';
 
 export interface NamespacedTag { namespace: string; value: string; }
 export interface RightsStatement { label: string; url?: string; }
@@ -25,11 +33,12 @@ export interface ArtworkFilter {
   providers: string[]; workTypes: string[]; yearMin?: number; yearMax?: number;
   dateMatch: DateMatchMode; unknownDates: UnknownDateMode; subjects: string[];
   includeTags: string[]; includeTagsMatch: 'any' | 'all'; excludeTags: string[];
-  excludeReligious: boolean; artistsInclude: string[]; artistsExclude: string[];
+  excludeReligious: boolean; excludePortraits?: boolean; artistsInclude: string[]; artistsExclude: string[];
   artistCountries: string[]; artistRegions: string[]; publicDomainOnly: boolean;
   orientation: Orientation; minWidth: number; minHeight: number; includeIncomplete: boolean;
 }
 export interface ArtworkPanelOptions {
+  preset?: CuratedPreset;
   duration: number; durationUnit: 'seconds' | 'minutes' | 'hours'; transition: Transition;
   fit: ImageFit; backgroundFill: boolean; backgroundColor: string; pauseOnHover: boolean;
   showTitle: boolean; showArtist: boolean; showDate: boolean; showMuseum: boolean;
@@ -51,7 +60,7 @@ export interface CapabilitiesResponse {
 }
 export interface CatalogResponse {
   snapshot: string; revision?: string; count: number; providerCounts?: Record<string, number>;
-  artworks?: Artwork[]; keys?: string[]; warnings?: string[]; generatedAt?: string;
+  artworks?: Artwork[]; keys?: string[]; artists?: Record<string, string>; warnings?: string[]; generatedAt?: string;
 }
 export interface PreviewResponse {
   count: number; samples: Artwork[]; providerCounts?: Record<string, number>; warnings?: string[];
@@ -59,5 +68,6 @@ export interface PreviewResponse {
 export interface RotationState {
   version: 1; filterFingerprint: string; catalogSnapshot: string; queue: string[]; cursor: number;
   lastDisplayed?: string; nextChangeAt: number; quarantined: string[];
+  seen?: string[]; blocked?: string[];
 }
 export interface ResourceError { status?: number; message: string; }

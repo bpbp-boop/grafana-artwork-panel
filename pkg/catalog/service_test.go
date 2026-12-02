@@ -205,6 +205,29 @@ func TestImageMetadataRequiresRecentCatalogAdmission(t *testing.T) {
 	}
 }
 
+func TestRefreshPreservesSnapshotIDWhenRevisionUnchanged(t *testing.T) {
+	adapter := &mutableProvider{records: []artwork.Artwork{catalogArtwork("1"), catalogArtwork("2")}}
+	registry, err := providers.NewRegistry(adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(registry)
+	filter := artwork.Filter{Providers: []string{"test"}, CatalogLimit: 10}
+	initial, err := service.Create(context.Background(), filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, _ := filter.Canonical()
+	service.refresh(canonical, initial.Fingerprint)
+	after, err := service.Create(context.Background(), filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ID != initial.ID {
+		t.Fatalf("refresh minted new snapshot ID %q != %q for unchanged revision", after.ID, initial.ID)
+	}
+}
+
 func catalogArtwork(id string) artwork.Artwork {
 	return catalogArtworkFor("test", id)
 }

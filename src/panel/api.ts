@@ -30,8 +30,8 @@ async function request<T>(path: string, init: { method?: 'GET' | 'POST'; data?: 
 export interface ArtworkResourceClient {
   health(): Promise<HealthResponse>;
   capabilities(): Promise<CapabilitiesResponse>;
-  preview(options: ArtworkPanelOptions): Promise<PreviewResponse>;
-  createCatalog(options: ArtworkPanelOptions): Promise<CatalogResponse>;
+  preview(options: ArtworkPanelOptions, panelSize?: { width: number; height: number }): Promise<PreviewResponse>;
+  createCatalog(options: ArtworkPanelOptions, panelSize?: { width: number; height: number }): Promise<CatalogResponse>;
   artwork(snapshot: string, provider: string, id: string): Promise<Artwork>;
   imageUrl(provider: string, id: string, fit: string, width?: number, height?: number): string;
 }
@@ -39,12 +39,12 @@ export interface ArtworkResourceClient {
 export const resourceClient: ArtworkResourceClient = {
   health: () => request<HealthResponse>('health'),
   capabilities: () => request<CapabilitiesResponse>('capabilities'),
-  preview: (options) => request<PreviewResponse>('catalogs/preview', { method: 'POST', data: { filter: filterPayload(options), limit: 12 } }).then((value) => ({
+  preview: (options, panelSize) => request<PreviewResponse>('catalogs/preview', { method: 'POST', data: { filter: filterPayload(options, panelSize), limit: 12 } }).then((value) => ({
     ...value,
     count: value.count ?? (value as PreviewResponse & { eligibleCount?: number }).eligibleCount ?? 0,
     samples: value.samples ?? [],
   })),
-  createCatalog: (options) => request<CatalogResponse>('catalogs', { method: 'POST', data: { filter: filterPayload(options) } }).then((value) => ({
+  createCatalog: (options, panelSize) => request<CatalogResponse>('catalogs', { method: 'POST', data: { filter: filterPayload(options, panelSize) } }).then((value) => ({
     ...value,
     count: value.count ?? (value as CatalogResponse & { total?: number }).total ?? value.keys?.length ?? 0,
     keys: value.keys ?? (value as CatalogResponse & { candidateKeys?: string[] }).candidateKeys ?? [],

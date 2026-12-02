@@ -4,11 +4,23 @@ import type { PanelProps } from '@grafana/data';
 import { Alert, LoadingPlaceholder, useTheme2 } from '@grafana/ui';
 import { artworkPresentation } from './presentation';
 import { resourceClient } from './api';
-import { durationSeconds, migrateOptions } from './options';
-import { filterFingerprint } from './fingerprint';
-import { dashboardUidFromLocation, rotationKey, rotationStorage } from './storage';
+import { durationSeconds, migrateOptions, panelOrientation, PROVIDER_LABELS } from './options';
+import { canonicalFilterJson, filterFingerprint } from './fingerprint';
+import {
+  dashboardUidFromLocation,
+  loadBlockedKeys,
+  rotationKey,
+  rotationStorage,
+  saveBlockedKeys,
+} from './storage';
 import { AbsoluteDeadlineTimer } from './timer';
-import { newRotationState, nextUnseen } from './shuffle';
+import {
+  blockKey,
+  markDisplayed,
+  newRotationState,
+  nextUnseen,
+  reconcileRotationState,
+} from './shuffle';
 import type { Artwork, ArtworkPanelOptions, CatalogResponse, ProviderHealth, RotationState } from './types';
 
 interface ArtworkPanelProps extends PanelProps<ArtworkPanelOptions> {}
@@ -39,14 +51,17 @@ function imageSize(width: number, height: number): { width: number; height: numb
   const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
   return { width: Math.max(1, Math.round(width * dpr)), height: Math.max(1, Math.round(height * dpr)) };
 }
-const PROVIDER_NAMES: Record<string, string> = {
-  cleveland: 'Cleveland Museum of Art',
-  smk: 'SMK — National Gallery of Denmark',
-  artic: 'Art Institute of Chicago',
-  met: 'The Metropolitan Museum of Art',
-  vam: 'Victoria and Albert Museum',
-};
 
+const controlButtonStyle: React.CSSProperties = {
+  background: 'color-mix(in srgb, #000 68%, transparent)',
+  color: '#fff',
+  border: '1px solid rgba(255,255,255,0.22)',
+  borderRadius: 4,
+  padding: '3px 8px',
+  fontSize: 11,
+  lineHeight: 1.3,
+  cursor: 'pointer',
+};
 
 export function ArtworkPanel({ options: rawOptions, width, height, id, title }: ArtworkPanelProps) {
   const options = useMemo(() => migrateOptions(rawOptions), [rawOptions]);
@@ -60,8 +75,15 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   const [currentImage, setCurrentImage] = useState('');
   const [health, setHealth] = useState<ProviderHealth[]>([]);
   const [hovered, setHovered] = useState(false);
+  const [manualPaused, setManualPaused] = useState(false);
+
   const fingerprintRef = useRef('');
   const rotationRef = useRef<RotationState>();
+  const catalogRef = useRef<CatalogResponse>();
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const manualPausedRef = useRef(manualPaused);
+  manualPausedRef.current = manualPaused;
   const timerRef = useRef(new AbsoluteDeadlineTimer());
   const cancelledRef = useRef(false);
   const pausedDeadlineRef = useRef<number>();
@@ -69,6 +91,15 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   dimensionsRef.current = { width, height };
   const prefetchedRef = useRef<{ key: string; artwork: Artwork; imageUrl: string }>();
   const requestRevision = useRef(0);
+
+  // Only re-key catalog loads when the effective filter or auto-orientation bucket
+  // actually changes — dashboard refreshes and display-only tweaks must not reload.
+  const orientationBucket = panelOrientation(width, height);
+  const effectivePanelSize = useMemo(
+    () => (orientationBucket === 'landscape' ? { width: 16, height: 9 } : orientationBucket === 'portrait' ? { width: 9, height: 16 } : { width: 10, height: 10 }),
+    [orientationBucket]
+  );
+  const filterKey = useMemo(() => canonicalFilterJson(options, effectivePanelSize), [options, effectivePanelSize]);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,32 +115,44 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
 
     async function loadCatalog(): Promise<void> {
       try {
-        const fingerprint = await filterFingerprint(options);
+        const activeOptions = optionsRef.current;
+        const fingerprint = await filterFingerprint(activeOptions, effectivePanelSize);
         if (cancelled || revision !== requestRevision.current) {return;}
         fingerprintRef.current = fingerprint;
-        const [nextCatalog, preview, healthResponse] = await Promise.all([
-          resourceClient.createCatalog(options),
-          resourceClient.preview(options).catch(() => undefined),
+        const [nextCatalog, healthResponse] = await Promise.all([
+          resourceClient.createCatalog(activeOptions, effectivePanelSize),
           resourceClient.health().catch(() => undefined),
         ]);
         if (cancelled || revision !== requestRevision.current) {return;}
         setCatalog(nextCatalog);
+        catalogRef.current = nextCatalog;
         setHealth(healthResponse?.providers ?? []);
-        setEligibleCount(preview?.count ?? nextCatalog.count);
-        setWarnings([...(preview?.warnings ?? []), ...(nextCatalog.warnings ?? [])]);
+        setEligibleCount(nextCatalog.count);
+        setWarnings(nextCatalog.warnings ?? []);
         if (!nextCatalog.keys?.length) {
           setStatus('empty');
           setMessage(nextCatalog.warnings?.join(' ') || 'No artworks match the current filters.');
           return;
         }
-        const key = rotationKey(dashboardUidFromLocation(), id, fingerprint);
+        const dashboardUid = dashboardUidFromLocation();
+        const key = rotationKey(dashboardUid, id, fingerprint);
         const saved = await rotationStorage.load(key);
+        const blocked = loadBlockedKeys(dashboardUid, id);
         if (cancelled || revision !== requestRevision.current) {return;}
         const now = Date.now();
-        const savedUsable = saved && saved.catalogSnapshot === nextCatalog.snapshot && saved.filterFingerprint === fingerprint && saved.queue.length > 0;
-        const rotation = savedUsable ? saved : newRotationState(fingerprint, nextCatalog.snapshot, nextCatalog.keys, options.weightMode, options.providerWeights, now);
+        const { state: rotation, reusedCurrent } = reconcileRotationState(
+          saved,
+          fingerprint,
+          nextCatalog.snapshot,
+          nextCatalog.keys,
+          activeOptions.weightMode,
+          activeOptions.providerWeights,
+          now,
+          nextCatalog.artists,
+          blocked
+        );
         rotationRef.current = rotation;
-        await showNext(rotation, nextCatalog, savedUsable && rotation.lastDisplayed && rotation.nextChangeAt > now ? rotation.lastDisplayed : undefined, cancelled);
+        await showNext(rotation, nextCatalog, reusedCurrent ? rotation.lastDisplayed : undefined, cancelled);
         if (cancelled || revision !== requestRevision.current) {return;}
         await rotationStorage.save(key, rotation);
       } catch (error) {
@@ -125,20 +168,23 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
       if (!key) {key = nextUnseen(rotation);}
       while (key && !isCancelled && !cancelledRef.current) {
         try {
+          const activeOptions = optionsRef.current;
           const { provider, id: providerId } = candidateParts(key);
           const artwork = nextCatalog.artworks?.find((item) => item.key === key) ?? await resourceClient.artwork(nextCatalog.snapshot, provider, providerId);
           const dimensions = imageSize(dimensionsRef.current.width, dimensionsRef.current.height);
-          const imageUrl = resourceClient.imageUrl(provider, providerId, options.fit, dimensions.width, dimensions.height);
+          const imageUrl = resourceClient.imageUrl(provider, providerId, activeOptions.fit, dimensions.width, dimensions.height);
           await preloadImage(imageUrl);
           if (isCancelled || cancelledRef.current) {return;}
           setCurrent(artwork);
           setCurrentImage(imageUrl);
-          rotation.nextChangeAt = preferredKey && rotation.nextChangeAt > Date.now() ? rotation.nextChangeAt : Date.now() + durationSeconds(options) * 1000;
+          rotation.nextChangeAt = preferredKey && rotation.nextChangeAt > Date.now() ? rotation.nextChangeAt : Date.now() + durationSeconds(activeOptions) * 1000;
           setStatus('ready');
-          rotation.lastDisplayed = key;
-          timerRef.current.start(rotation.nextChangeAt, () => {
-            void advance(rotation, nextCatalog);
-          });
+          markDisplayed(rotation, key);
+          if (!manualPausedRef.current) {
+            timerRef.current.start(rotation.nextChangeAt, () => {
+              void advance(rotation, nextCatalog);
+            });
+          }
           void prefetchNext(rotation, nextCatalog);
           return;
         } catch {
@@ -159,7 +205,7 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
       prefetchedRef.current = undefined;
       timerRef.current.stop();
     };
-  }, [id, options]);
+  }, [id, filterKey]);
 
   useEffect(() => {
     if (!current) {return;}
@@ -179,31 +225,35 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
 
   useEffect(() => {
     const timer = timerRef.current;
-    if (status !== 'ready') {return;}
+    if (status !== 'ready' || manualPaused) {return;}
     const deadline = timer.getDeadline();
-    if (deadline !== undefined) {timer.start(Date.now() + durationSeconds(options) * 1000, () => {
-      const rotation = rotationRef.current;
-      if (rotation && catalog) {void advance(rotation, catalog);}
-    });}
+    if (deadline !== undefined) {
+      timer.start(Date.now() + durationSeconds(options) * 1000, () => {
+        const rotation = rotationRef.current;
+        const activeCatalog = catalogRef.current;
+        if (rotation && activeCatalog) {void advance(rotation, activeCatalog);}
+      });
+    }
     return () => timer.stop();
   }, [options.duration, options.durationUnit]);
 
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {timerRef.current.resume();}
+      if (document.visibilityState === 'visible' && !manualPausedRef.current) {timerRef.current.resume();}
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
   async function prefetchNext(rotation: RotationState, nextCatalog: CatalogResponse): Promise<void> {
-    const key = rotation.queue.slice(rotation.cursor).find((candidate) => !rotation.quarantined.includes(candidate));
+    const blocked = rotation.blocked ?? [];
+    const key = rotation.queue.slice(rotation.cursor).find((candidate) => !rotation.quarantined.includes(candidate) && !blocked.includes(candidate));
     if (!key || prefetchedRef.current?.key === key) {return;}
     try {
       const { provider, id: providerId } = candidateParts(key);
       const artwork = nextCatalog.artworks?.find((item) => item.key === key) ?? await resourceClient.artwork(nextCatalog.snapshot, provider, providerId);
       const dimensions = imageSize(dimensionsRef.current.width, dimensionsRef.current.height);
-      const imageUrl = resourceClient.imageUrl(provider, providerId, options.fit, dimensions.width, dimensions.height);
+      const imageUrl = resourceClient.imageUrl(provider, providerId, optionsRef.current.fit, dimensions.width, dimensions.height);
       await preloadImage(imageUrl);
       if (!cancelledRef.current) {prefetchedRef.current = { key, artwork, imageUrl };}
     } catch {
@@ -214,7 +264,19 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   async function advance(rotation: RotationState, nextCatalog: CatalogResponse): Promise<void> {
     const key = nextUnseen(rotation);
     if (!key) {
-      const replacement = newRotationState(fingerprintRef.current, nextCatalog.snapshot, nextCatalog.keys ?? [], options.weightMode, options.providerWeights, Date.now(), rotation.lastDisplayed);
+      const activeOptions = optionsRef.current;
+      const replacement = newRotationState(
+        fingerprintRef.current,
+        nextCatalog.snapshot,
+        nextCatalog.keys ?? [],
+        activeOptions.weightMode,
+        activeOptions.providerWeights,
+        Date.now(),
+        rotation.lastDisplayed,
+        undefined,
+        nextCatalog.artists,
+        rotation.blocked ?? []
+      );
       rotationRef.current = replacement;
       const firstKey = nextUnseen(replacement);
       if (firstKey) {await showReplacement(replacement, nextCatalog, firstKey);}
@@ -226,6 +288,7 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   async function showReplacement(rotation: RotationState, nextCatalog: CatalogResponse, key = rotation.lastDisplayed): Promise<void> {
     if (!key) {return;}
     try {
+      const activeOptions = optionsRef.current;
       const prepared = prefetchedRef.current?.key === key ? prefetchedRef.current : undefined;
       prefetchedRef.current = undefined;
       let artwork: Artwork;
@@ -237,14 +300,16 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
         const { provider, id: providerId } = candidateParts(key);
         artwork = nextCatalog.artworks?.find((item) => item.key === key) ?? await resourceClient.artwork(nextCatalog.snapshot, provider, providerId);
         const dimensions = imageSize(dimensionsRef.current.width, dimensionsRef.current.height);
-        imageUrl = resourceClient.imageUrl(provider, providerId, options.fit, dimensions.width, dimensions.height);
+        imageUrl = resourceClient.imageUrl(provider, providerId, activeOptions.fit, dimensions.width, dimensions.height);
         await preloadImage(imageUrl);
       }
       setCurrent(artwork);
       setCurrentImage(imageUrl);
-      rotation.lastDisplayed = key;
-      rotation.nextChangeAt = Date.now() + durationSeconds(options) * 1000;
-      timerRef.current.start(rotation.nextChangeAt, () => void advance(rotation, nextCatalog));
+      markDisplayed(rotation, key);
+      rotation.nextChangeAt = Date.now() + durationSeconds(activeOptions) * 1000;
+      if (!manualPausedRef.current) {
+        timerRef.current.start(rotation.nextChangeAt, () => void advance(rotation, nextCatalog));
+      }
       void prefetchNext(rotation, nextCatalog);
       await rotationStorage.save(rotationKey(dashboardUidFromLocation(), id, fingerprintRef.current), rotation);
     } catch {
@@ -253,13 +318,56 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     }
   }
 
+  function handleNextClick(event: React.MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const rotation = rotationRef.current;
+    const activeCatalog = catalogRef.current;
+    if (rotation && activeCatalog) {
+      timerRef.current.stop();
+      void advance(rotation, activeCatalog);
+    }
+  }
+
+  function handleTogglePause(event: React.MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const nextPaused = !manualPaused;
+    setManualPaused(nextPaused);
+    manualPausedRef.current = nextPaused;
+    if (nextPaused) {
+      pausedDeadlineRef.current = timerRef.current.getDeadline();
+      timerRef.current.stop();
+    } else {
+      const rotation = rotationRef.current;
+      const activeCatalog = catalogRef.current;
+      const deadline = Date.now() + durationSeconds(optionsRef.current) * 1000;
+      if (rotation) {rotation.nextChangeAt = deadline;}
+      timerRef.current.start(deadline, () => {
+        if (rotation && activeCatalog) {void advance(rotation, activeCatalog);}
+      });
+    }
+  }
+
+  function handleHideClick(event: React.MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const rotation = rotationRef.current;
+    const activeCatalog = catalogRef.current;
+    if (!rotation || !activeCatalog || !current) {return;}
+    blockKey(rotation, current.key);
+    saveBlockedKeys(dashboardUidFromLocation(), id, rotation.blocked ?? []);
+    timerRef.current.stop();
+    void advance(rotation, activeCatalog);
+  }
+
   const foreground = options.contrast === 'light' ? '#fff' : options.contrast === 'dark' ? '#111' : theme.colors.text.primary;
   const background = options.backgroundFill ? options.backgroundColor : 'transparent';
   const metadata = [
     options.showTitle && current?.title ? <div key="title" style={{ fontWeight: 600 }}>{current.title}</div> : null,
     options.showArtist && current?.artist ? <div key="artist">{current.artist}</div> : null,
     options.showDate && current?.dateDisplay ? <div key="date">{current.dateDisplay}</div> : null,
-    options.showMuseum && current?.provider ? <div key="museum">{PROVIDER_NAMES[current.provider] ?? current.provider}</div> : null,
+    options.showMuseum && current?.provider ? <div key="museum">{PROVIDER_LABELS[current.provider] ?? current.provider}</div> : null,
     options.showAttribution && current?.attribution ? <small key="attribution">{current.attribution}</small> : null,
   ].filter(Boolean);
 
@@ -281,14 +389,14 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     aria-live="polite"
     onMouseEnter={() => {
       setHovered(true);
-      if (options.pauseOnHover) {
+      if (options.pauseOnHover && !manualPaused) {
         pausedDeadlineRef.current = timerRef.current.getDeadline();
         timerRef.current.stop();
       }
     }}
     onMouseLeave={() => {
       setHovered(false);
-      if (options.pauseOnHover && pausedDeadlineRef.current) {
+      if (options.pauseOnHover && !manualPaused && pausedDeadlineRef.current) {
         timerRef.current.start(pausedDeadlineRef.current, () => {
           const rotation = rotationRef.current;
           if (rotation && catalog) {void advance(rotation, catalog);}
@@ -300,6 +408,23 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     {options.metadataPlacement === 'top' ? metadataBlock : null}
     {image}
     {options.metadataPlacement !== 'top' ? metadataBlock : null}
+    {(hovered || manualPaused) && (
+      <div
+        role="toolbar"
+        aria-label="Artwork controls"
+        style={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 6, zIndex: 2 }}
+      >
+        <button type="button" style={controlButtonStyle} onClick={handleTogglePause} aria-label={manualPaused ? 'Resume artwork rotation' : 'Pause artwork rotation'}>
+          {manualPaused ? 'Resume' : 'Pause'}
+        </button>
+        <button type="button" style={controlButtonStyle} onClick={handleNextClick} aria-label="Next artwork">
+          Next
+        </button>
+        <button type="button" style={controlButtonStyle} onClick={handleHideClick} aria-label="Hide this artwork">
+          Hide
+        </button>
+      </div>
+    )}
     <div aria-label={`${eligibleCount} eligible artworks`} title={warnings.join(' ')} style={{ position: 'absolute', top: 8, right: 8, maxWidth: '80%', padding: '3px 6px', fontSize: 11, background: 'color-mix(in srgb, #000 55%, transparent)', color: '#fff' }}>
       {eligibleCount} eligible {eligibleCount === 1 ? 'artwork' : 'artworks'}{health.length > 0 ? ` · ${health.filter((item) => item.status === 'healthy').length}/${health.length} providers healthy` : ''}
       {warnings.length > 0 ? <span aria-label="Provider warnings"> · Some metadata is best-effort</span> : null}

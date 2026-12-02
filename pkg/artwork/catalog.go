@@ -60,6 +60,18 @@ func (s *Snapshot) Artwork(key string) (Artwork, bool) {
 	return cloneArtwork(art), ok
 }
 func (s *Snapshot) Total() int { return len(s.CandidateKeys) }
+
+// ArtistsByKey returns a compact map of candidate key -> artist name for
+// diversity-aware client shuffling (omitting blank artists).
+func (s *Snapshot) ArtistsByKey() map[string]string {
+	out := make(map[string]string, len(s.artworks))
+	for key, item := range s.artworks {
+		if artist := strings.TrimSpace(item.Artist); artist != "" {
+			out[key] = artist
+		}
+	}
+	return out
+}
 func cloneArtwork(source Artwork) Artwork {
 	cloned := source
 	cloned.ArtistCountries = append([]string(nil), source.ArtistCountries...)

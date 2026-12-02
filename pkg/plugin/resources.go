@@ -243,7 +243,22 @@ func decodeBody(raw []byte, target any) error {
 	return nil
 }
 func catalogResponse(snapshot *artwork.Snapshot) map[string]any {
-	return map[string]any{"snapshot": snapshot.ID, "revision": snapshot.Revision, "fingerprint": snapshot.Fingerprint, "generatedAt": snapshot.CreatedAt.Format(time.RFC3339Nano), "expiresAt": snapshot.ExpiresAt.Format(time.RFC3339Nano), "count": snapshot.Total(), "providerCounts": snapshot.CountsByProvider, "keys": snapshot.CandidateKeys, "warnings": snapshot.Warnings, "truncated": snapshot.Truncated}
+	resp := map[string]any{
+		"snapshot":       snapshot.ID,
+		"revision":       snapshot.Revision,
+		"fingerprint":    snapshot.Fingerprint,
+		"generatedAt":    snapshot.CreatedAt.Format(time.RFC3339Nano),
+		"expiresAt":      snapshot.ExpiresAt.Format(time.RFC3339Nano),
+		"count":          snapshot.Total(),
+		"providerCounts": snapshot.CountsByProvider,
+		"keys":           snapshot.CandidateKeys,
+		"warnings":       snapshot.Warnings,
+		"truncated":      snapshot.Truncated,
+	}
+	if artists := snapshot.ArtistsByKey(); len(artists) > 0 {
+		resp["artists"] = artists
+	}
+	return resp
 }
 func sendJSON(sender backend.CallResourceResponseSender, status int, payload any) error {
 	raw, err := json.Marshal(payload)

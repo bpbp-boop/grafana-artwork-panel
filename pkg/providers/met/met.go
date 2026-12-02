@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/boden/grafana-artwork-panel/pkg/artwork"
 	"github.com/boden/grafana-artwork-panel/pkg/providers"
@@ -78,9 +79,12 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 	if filter.YearMax != nil {
 		query.Set("dateEnd", strconv.Itoa(*filter.YearMax))
 	}
-	terms := append(append([]string{}, filter.Subjects...), filter.IncludeTags...)
+	if medium := mapMetMedia(filter.WorkTypes); medium != "" {
+		query.Set("medium", medium)
+	}
+	terms := append(a.taxonomy.SearchQueries(a.ID(), filter.Subjects), filter.IncludeTags...)
 	if len(terms) == 0 {
-		query.Set("q", "art")
+		query.Set("q", "painting")
 	} else {
 		query.Set("q", providers.SplitTerms(terms))
 	}
@@ -92,23 +96,43 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 		offset = len(search.ObjectIDs)
 	}
 	batchSize := providers.PageSize(filter.CatalogLimit)
-	// Keep each page short enough that this N+1 API cannot hold up an entire
-	// multi-provider catalog round while its object details are fetched.
-	if batchSize > 4 {
-		batchSize = 4
+	if batchSize > 12 {
+		batchSize = 12
 	}
 	end := offset + batchSize
 	if end > len(search.ObjectIDs) {
 		end = len(search.ObjectIDs)
 	}
-	items := make([]artwork.Artwork, 0, end-offset)
-	for _, id := range search.ObjectIDs[offset:end] {
-		var source record
-		if err := a.client.GetJSON(ctx, "/public/collection/v1/objects/"+strconv.Itoa(id), nil, &source); err != nil {
-			continue
-		}
-		if item, ok := a.mapRecord(source); ok && filter.MatchesProviderResult(item) {
-			items = append(items, item)
+	slice := search.ObjectIDs[offset:end]
+	fetched := make([]artwork.Artwork, len(slice))
+	valid := make([]bool, len(slice))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, id := range slice {
+		wg.Add(1)
+		go func(idx, objID int) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			var source record
+			if err := a.client.GetJSON(ctx, "/public/collection/v1/objects/"+strconv.Itoa(objID), nil, &source); err != nil {
+				return
+			}
+			if item, ok := a.mapRecord(source); ok && filter.MatchesProviderResult(item) {
+				fetched[idx] = item
+				valid[idx] = true
+			}
+		}(i, id)
+	}
+	wg.Wait()
+	items := make([]artwork.Artwork, 0, len(slice))
+	for i := range slice {
+		if valid[i] {
+			items = append(items, fetched[i])
 		}
 	}
 	var next *providers.Cursor
@@ -163,10 +187,7 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 		title = "Untitled"
 	}
 	earliest, latest := yearRange(source)
-	countries := []string{}
-	if code := nationalityCode(source.ArtistNationality); code != "" {
-		countries = append(countries, code)
-	}
+	countries := artwork.CountryCodes(source.ArtistNationality, source.Culture, source.Country)
 	terms := make([]string, 0, len(source.Tags))
 	for _, tag := range source.Tags {
 		terms = append(terms, tag.Term)
@@ -181,9 +202,39 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 		sourceURL = source.ObjectURL
 	}
 	places := unique([]string{source.Country, source.Region, source.City})
-	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: strings.TrimSpace(source.ArtistDisplayName), ArtistCountries: countries, ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.ObjectDate, YearEarliest: earliest, YearLatest: latest, WorkTypes: unique([]string{source.ObjectName, source.Classification}), Media: unique([]string{source.Medium}), Subjects: a.taxonomy.Canonicalize(terms), RawTags: rawTags(terms), Places: places, Styles: unique([]string{source.Period, source.Culture}), PublicDomain: public, Rights: rights, SourceURL: sourceURL, Attribution: "The Metropolitan Museum of Art" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageDirect, ProviderAssetID: id, AltText: title}}
+	workTypes := artwork.CanonicalWorkTypes(unique([]string{source.ObjectName, source.Classification}), unique([]string{source.Medium}))
+	if len(workTypes) == 0 {
+		workTypes = unique([]string{source.ObjectName, source.Classification})
+	}
+	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: strings.TrimSpace(source.ArtistDisplayName), ArtistCountries: countries, ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.ObjectDate, YearEarliest: earliest, YearLatest: latest, WorkTypes: workTypes, Media: unique([]string{source.Medium}), Subjects: a.taxonomy.Canonicalize(terms), RawTags: rawTags(terms), Places: places, Styles: unique([]string{source.Period, source.Culture}), PublicDomain: public, Rights: rights, SourceURL: sourceURL, Attribution: "The Metropolitan Museum of Art" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageDirect, ProviderAssetID: id, AltText: title}}
 	item.Image.SetUpstreamURL(image)
 	return item, item.Validate() == nil
+}
+func mapMetMedia(workTypes []string) string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, wt := range workTypes {
+		var mapped string
+		switch strings.ToLower(strings.TrimSpace(wt)) {
+		case "painting":
+			mapped = "Paintings"
+		case "drawing":
+			mapped = "Drawings"
+		case "print":
+			mapped = "Prints"
+		case "photograph":
+			mapped = "Photographs"
+		case "sculpture":
+			mapped = "Sculpture"
+		case "textile":
+			mapped = "Textiles"
+		}
+		if mapped != "" && !seen[mapped] {
+			seen[mapped] = true
+			out = append(out, mapped)
+		}
+	}
+	return strings.Join(out, "|")
 }
 func yearRange(source record) (*int, *int) {
 	if source.ObjectBeginDate != 0 || source.ObjectEndDate != 0 {
@@ -228,11 +279,5 @@ func credit(value string) string {
 	return "; " + value
 }
 func nationalityCode(value string) string {
-	value = strings.ToLower(value)
-	for label, code := range map[string]string{"american": "US", "british": "GB", "english": "GB", "french": "FR", "german": "DE", "italian": "IT", "dutch": "NL", "spanish": "ES", "danish": "DK", "japanese": "JP", "chinese": "CN"} {
-		if strings.Contains(value, label) {
-			return code
-		}
-	}
-	return ""
+	return artwork.CountryCode(value)
 }

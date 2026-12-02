@@ -153,7 +153,18 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 	if filter.PublicDomainOnly {
 		query.Set("image_reuse", "1")
 	}
-	terms := append(append([]string{}, filter.Subjects...), filter.IncludeTags...)
+	if len(filter.WorkTypes) == 1 {
+		if wt := mapVamType(filter.WorkTypes[0]); wt != "" {
+			query.Set("q_object_type", wt)
+		}
+	}
+	if filter.YearMin != nil {
+		query.Set("year_made_from", providers.Int(*filter.YearMin))
+	}
+	if filter.YearMax != nil {
+		query.Set("year_made_to", providers.Int(*filter.YearMax))
+	}
+	terms := append(a.taxonomy.SearchQueries(a.ID(), filter.Subjects), filter.IncludeTags...)
 	if len(terms) > 0 {
 		query.Set("q", providers.SplitTerms(terms))
 	}
@@ -312,16 +323,28 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 		title = "Untitled"
 	}
 	earliest, latest := artwork.ParseDate(source.PrimaryDate)
-	countries := countryFromPlace(source.PrimaryMaker.Place)
+	countries := artwork.CountryCodes(source.PrimaryMaker.Place, source.PrimaryPlace)
 	tags := append(append([]string{}, source.Subjects...), source.Categories...)
 	rights := &artwork.RightsStatement{Label: source.Rights}
 	if rights.Label == "" && source.ImageReuse != nil && *source.ImageReuse {
 		rights.Label = "Reusable/open access"
 	}
 	kind := artwork.ImageIIIF
-	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: strings.TrimSpace(source.PrimaryMaker.Name), ArtistCountries: countries, ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.PrimaryDate, YearEarliest: earliest, YearLatest: latest, WorkTypes: unique([]string{source.ObjectType}), Media: unique(append(append([]string{}, source.Materials...), source.Techniques...)), Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: unique(append(source.Places, source.PrimaryPlace)), Styles: unique(source.Styles), PublicDomain: source.ImageReuse, Rights: rights, SourceURL: "https://collections.vam.ac.uk/item/" + url.PathEscape(id) + "/", Attribution: "Victoria and Albert Museum" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: kind, ProviderAssetID: id, Width: source.Images.Width, Height: source.Images.Height, AltText: title}}
+	media := unique(append(append([]string{}, source.Materials...), source.Techniques...))
+	workTypes := artwork.CanonicalWorkTypes(unique([]string{source.ObjectType}), media)
+	if len(workTypes) == 0 {
+		workTypes = unique([]string{source.ObjectType})
+	}
+	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: strings.TrimSpace(source.PrimaryMaker.Name), ArtistCountries: countries, ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.PrimaryDate, YearEarliest: earliest, YearLatest: latest, WorkTypes: workTypes, Media: media, Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: unique(append(source.Places, source.PrimaryPlace)), Styles: unique(source.Styles), PublicDomain: source.ImageReuse, Rights: rights, SourceURL: "https://collections.vam.ac.uk/item/" + url.PathEscape(id) + "/", Attribution: "Victoria and Albert Museum" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: kind, ProviderAssetID: id, Width: source.Images.Width, Height: source.Images.Height, AltText: title}}
 	item.Image.SetUpstreamURL(image)
 	return item, item.Validate() == nil
+}
+func mapVamType(workType string) string {
+	switch strings.ToLower(strings.TrimSpace(workType)) {
+	case "painting", "drawing", "print", "photograph", "sculpture", "textile":
+		return strings.ToLower(strings.TrimSpace(workType))
+	}
+	return ""
 }
 func unique(values []string) []string {
 	seen := map[string]bool{}
@@ -350,11 +373,5 @@ func credit(value string) string {
 	return "; " + value
 }
 func countryFromPlace(value string) []string {
-	value = strings.ToLower(value)
-	for term, code := range map[string]string{"united kingdom": "GB", "england": "GB", "france": "FR", "germany": "DE", "italy": "IT", "denmark": "DK", "netherlands": "NL", "japan": "JP", "china": "CN", "united states": "US"} {
-		if strings.Contains(value, term) {
-			return []string{code}
-		}
-	}
-	return []string{}
+	return artwork.CountryCodes(value)
 }

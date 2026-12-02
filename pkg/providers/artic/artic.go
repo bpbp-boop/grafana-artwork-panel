@@ -86,7 +86,12 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 	if filter.PublicDomainOnly {
 		query.Set("query[term][is_public_domain]", "true")
 	}
-	terms := append(append([]string{}, filter.Subjects...), filter.IncludeTags...)
+	if len(filter.WorkTypes) == 1 {
+		if typeID := mapArticTypeID(filter.WorkTypes[0]); typeID != "" {
+			query.Set("query[term][artwork_type_id]", typeID)
+		}
+	}
+	terms := append(a.taxonomy.SearchQueries(a.ID(), filter.Subjects), filter.IncludeTags...)
 	if len(terms) > 0 {
 		query.Set("q", providers.SplitTerms(terms))
 	}
@@ -186,9 +191,31 @@ func (a *Adapter) mapRecord(source record, iiifBase string) (artwork.Artwork, bo
 	if base == "" {
 		base = "https://www.artic.edu/iiif/2"
 	}
-	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: artistName(source.ArtistDisplay), ArtistCountries: []string{}, ArtistRegions: []string{}, DateDisplay: source.DateDisplay, YearEarliest: earliest, YearLatest: latest, WorkTypes: nonempty(source.ArtworkType), Media: nonempty(source.MediumDisplay), Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: nonempty(source.PlaceOfOrigin), Styles: unique(source.StyleTitles), PublicDomain: source.PublicDomain, Rights: rights, SourceURL: sourceURL, Attribution: "Art Institute of Chicago" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageIIIF, ProviderAssetID: source.ImageID, Width: source.Thumbnail.Width, Height: source.Thumbnail.Height, AltText: source.Thumbnail.AltText}}
+	countries := artwork.CountryCodes(source.ArtistDisplay, source.PlaceOfOrigin)
+	workTypes := artwork.CanonicalWorkTypes(nonempty(source.ArtworkType), nonempty(source.MediumDisplay))
+	if len(workTypes) == 0 {
+		workTypes = nonempty(source.ArtworkType)
+	}
+	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: artistName(source.ArtistDisplay), ArtistCountries: countries, ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.DateDisplay, YearEarliest: earliest, YearLatest: latest, WorkTypes: workTypes, Media: nonempty(source.MediumDisplay), Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: nonempty(source.PlaceOfOrigin), Styles: unique(source.StyleTitles), PublicDomain: source.PublicDomain, Rights: rights, SourceURL: sourceURL, Attribution: "Art Institute of Chicago" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageIIIF, ProviderAssetID: source.ImageID, Width: source.Thumbnail.Width, Height: source.Thumbnail.Height, AltText: source.Thumbnail.AltText}}
 	item.Image.SetUpstreamURL(base + "/" + url.PathEscape(source.ImageID))
 	return item, item.Validate() == nil
+}
+func mapArticTypeID(workType string) string {
+	switch strings.ToLower(strings.TrimSpace(workType)) {
+	case "painting":
+		return "1"
+	case "photograph":
+		return "2"
+	case "sculpture":
+		return "3"
+	case "textile":
+		return "5"
+	case "drawing":
+		return "14"
+	case "print":
+		return "18"
+	}
+	return ""
 }
 func artistName(display string) string {
 	if index := strings.IndexByte(display, '\n'); index >= 0 {

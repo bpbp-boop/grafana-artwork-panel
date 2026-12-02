@@ -131,7 +131,7 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 	rows := providers.PageSize(filter.CatalogLimit)
 	offset := providers.OffsetCursor(cursor)
 	query := url.Values{"keys": {"*"}, "offset": {providers.Int(offset)}, "rows": {providers.Int(rows)}, "has_image": {"true"}}
-	terms := append(append([]string{}, filter.Subjects...), filter.IncludeTags...)
+	terms := append(a.taxonomy.SearchQueries(a.ID(), filter.Subjects), filter.IncludeTags...)
 	if len(terms) > 0 {
 		query.Set("keys", providers.SplitTerms(terms))
 	}
@@ -259,7 +259,12 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 	if len(types) == 0 {
 		types = []string{"artwork"}
 	}
-	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: first(unique(creators)), ArtistCountries: unique(countries), ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: dateDisplay, YearEarliest: earliest, YearLatest: latest, WorkTypes: unique(types), Media: unique(append([]string(source.Techniques), source.Materials...)), Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: []string{}, Styles: []string{}, PublicDomain: public, Rights: rights, SourceURL: "https://open.smk.dk/en/artwork/image/" + url.PathEscape(id), Attribution: "SMK — National Gallery of Denmark" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageIIIF, ProviderAssetID: id, Width: source.Width, Height: source.Height, AltText: title}}
+	media := unique(append([]string(source.Techniques), source.Materials...))
+	canonicalTypes := artwork.CanonicalWorkTypes(unique(types), media)
+	if len(canonicalTypes) == 0 {
+		canonicalTypes = unique(types)
+	}
+	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: title, Artist: first(unique(creators)), ArtistCountries: unique(countries), ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: dateDisplay, YearEarliest: earliest, YearLatest: latest, WorkTypes: canonicalTypes, Media: media, Subjects: a.taxonomy.Canonicalize(tags), RawTags: rawTags(tags), Places: []string{}, Styles: []string{}, PublicDomain: public, Rights: rights, SourceURL: "https://open.smk.dk/en/artwork/image/" + url.PathEscape(id), Attribution: "SMK — National Gallery of Denmark" + credit(source.CreditLine), Image: artwork.ImageDescriptor{Kind: artwork.ImageIIIF, ProviderAssetID: id, Width: source.Width, Height: source.Height, AltText: title}}
 	item.Image.SetUpstreamURL(image)
 	return item, item.Validate() == nil
 }
@@ -296,23 +301,5 @@ func credit(value string) string {
 	return "; " + value
 }
 func nationalityCode(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "danish", "dansk":
-		return "DK"
-	case "french", "fransk":
-		return "FR"
-	case "german", "tysk":
-		return "DE"
-	case "dutch", "hollandsk":
-		return "NL"
-	case "swedish", "svensk":
-		return "SE"
-	case "norwegian", "norsk":
-		return "NO"
-	case "italian", "italiensk":
-		return "IT"
-	case "british", "english", "britisk", "engelsk":
-		return "GB"
-	}
-	return ""
+	return artwork.CountryCode(value)
 }

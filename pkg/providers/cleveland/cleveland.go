@@ -99,7 +99,18 @@ func (a *Adapter) Search(ctx context.Context, filter artwork.Filter, cursor prov
 	if filter.PublicDomainOnly {
 		query.Set("cc0", "1")
 	}
-	terms := append(append([]string{}, filter.Subjects...), filter.IncludeTags...)
+	if len(filter.WorkTypes) == 1 {
+		if clevelandType := mapClevelandType(filter.WorkTypes[0]); clevelandType != "" {
+			query.Set("type", clevelandType)
+		}
+	}
+	if filter.YearMin != nil {
+		query.Set("created_after", strconv.Itoa(*filter.YearMin))
+	}
+	if filter.YearMax != nil {
+		query.Set("created_before", strconv.Itoa(*filter.YearMax))
+	}
+	terms := append(a.taxonomy.SearchQueries(a.ID(), filter.Subjects), filter.IncludeTags...)
 	if len(terms) > 0 {
 		query.Set("q", strings.Join(terms, " OR "))
 	}
@@ -187,9 +198,30 @@ func (a *Adapter) mapRecord(source record) (artwork.Artwork, bool) {
 			rights.Label = source.Copyright
 		}
 	}
-	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: strings.TrimSpace(source.Title), Artist: strings.TrimSpace(artist), ArtistCountries: countries, ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.CreationDate, YearEarliest: earliest, YearLatest: latest, WorkTypes: clean([]string{source.Type}), Media: clean([]string{source.Technique}), Subjects: subjects, RawTags: rawTags("cleveland:topic", source.Topics), Places: clean(source.Culture), Styles: []string{}, PublicDomain: artwork.Bool(public), Rights: rights, SourceURL: sourceURL, Attribution: "Cleveland Museum of Art" + credit(source.Creditline), Image: artwork.ImageDescriptor{Kind: artwork.ImageDirect, ProviderAssetID: id, Width: int(source.Images.Web.Width), Height: int(source.Images.Web.Height), AltText: source.Title}}
+	workTypes := artwork.CanonicalWorkTypes(clean([]string{source.Type}), clean([]string{source.Technique}))
+	if len(workTypes) == 0 {
+		workTypes = clean([]string{source.Type})
+	}
+	item := artwork.Artwork{Key: artwork.NewKey(a.ID(), id), Provider: a.ID(), ProviderID: id, Title: strings.TrimSpace(source.Title), Artist: strings.TrimSpace(artist), ArtistCountries: artwork.CountryCodes(countries...), ArtistRegions: a.taxonomy.RegionsForCountries(countries), DateDisplay: source.CreationDate, YearEarliest: earliest, YearLatest: latest, WorkTypes: workTypes, Media: clean([]string{source.Technique}), Subjects: subjects, RawTags: rawTags("cleveland:topic", source.Topics), Places: clean(source.Culture), Styles: []string{}, PublicDomain: artwork.Bool(public), Rights: rights, SourceURL: sourceURL, Attribution: "Cleveland Museum of Art" + credit(source.Creditline), Image: artwork.ImageDescriptor{Kind: artwork.ImageDirect, ProviderAssetID: id, Width: int(source.Images.Web.Width), Height: int(source.Images.Web.Height), AltText: source.Title}}
 	item.Image.SetUpstreamURL(source.Images.Web.URL)
 	return item, item.Validate() == nil
+}
+func mapClevelandType(workType string) string {
+	switch strings.ToLower(strings.TrimSpace(workType)) {
+	case "painting":
+		return "Painting"
+	case "drawing":
+		return "Drawing"
+	case "print":
+		return "Print"
+	case "photograph":
+		return "Photograph"
+	case "sculpture":
+		return "Sculpture"
+	case "textile":
+		return "Textile"
+	}
+	return ""
 }
 func credit(value string) string {
 	value = strings.TrimSpace(value)
@@ -218,27 +250,5 @@ func rawTags(namespace string, values []string) []artwork.NamespacedTag {
 	return out
 }
 func nationalityCode(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "american":
-		return "US"
-	case "british", "english", "scottish", "welsh":
-		return "GB"
-	case "french":
-		return "FR"
-	case "german":
-		return "DE"
-	case "italian":
-		return "IT"
-	case "danish":
-		return "DK"
-	case "dutch":
-		return "NL"
-	case "spanish":
-		return "ES"
-	case "japanese":
-		return "JP"
-	case "chinese":
-		return "CN"
-	}
-	return ""
+	return artwork.CountryCode(value)
 }

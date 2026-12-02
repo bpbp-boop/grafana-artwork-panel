@@ -26,4 +26,25 @@ describe('panel options', () => {
     expect(durationSeconds({ duration: 1, durationUnit: 'hours' })).toBe(3600);
     expect(durationSeconds({ duration: 1, durationUnit: 'seconds' })).toBe(10);
   });
+
+  it('applies curated presets and auto-matches panel orientation without mutating custom filters', () => {
+    const classic = migrateOptions({ preset: 'classic-views' } as never);
+    const widePayload = filterPayload(classic, { width: 1200, height: 600 });
+    expect(widePayload).toMatchObject({
+      workTypes: ['painting'],
+      yearMax: 1950,
+      excludePortraits: true,
+      excludeReligious: true,
+      orientations: ['landscape'],
+    });
+    const tallPayload = filterPayload(classic, { width: 500, height: 900 });
+    expect(tallPayload.orientations).toEqual(['portrait']);
+
+    const portraits = migrateOptions({ preset: 'portraits-figures' } as never);
+    expect(filterPayload(portraits)).toMatchObject({
+      workTypes: ['painting'],
+      subjects: ['portrait'],
+      excludePortraits: false,
+    });
+  });
 });

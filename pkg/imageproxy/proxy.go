@@ -195,6 +195,11 @@ func (p *Proxy) download(ctx context.Context, image providers.ImageRequest) (Res
 	}
 	request.Header.Set("Accept", "image/avif,image/webp,image/jpeg,image/png,image/gif;q=0.8")
 	for key, values := range image.Headers {
+		if len(values) == 1 && values[0] == "" {
+			request.Header[key] = []string{""}
+			continue
+		}
+		request.Header.Del(key)
 		for _, value := range values {
 			request.Header.Add(key, value)
 		}
@@ -249,12 +254,17 @@ func validateSize(size providers.ImageSize) error {
 }
 func allowedMIME(value string) bool {
 	switch strings.ToLower(value) {
-	case "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif":
+	case "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif":
 		return true
 	}
 	return false
 }
 func mimeCompatible(declared, detected string) bool {
+	declared = strings.ToLower(declared)
+	detected = strings.ToLower(detected)
+	if declared == "image/jpg" {
+		declared = "image/jpeg"
+	}
 	if declared == detected {
 		return true
 	}

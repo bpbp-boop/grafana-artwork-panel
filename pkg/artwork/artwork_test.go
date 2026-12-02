@@ -171,6 +171,61 @@ func TestSnapshotRevisionAndDefensiveCopy(t *testing.T) {
 func validArtwork(provider, id string) Artwork {
 	return Artwork{Key: NewKey(provider, id), Provider: provider, ProviderID: id, Title: "Example", ArtistCountries: []string{}, ArtistRegions: []string{}, WorkTypes: []string{"painting"}, Media: []string{}, Subjects: []string{"landscape"}, RawTags: []NamespacedTag{}, Places: []string{}, Styles: []string{}, PublicDomain: Bool(true), SourceURL: "https://museum.example/1", Attribution: "Example Museum", Image: ImageDescriptor{Kind: ImageDirect, ProviderAssetID: id}}
 }
+
+func TestWorkTypeNormalizationAndPortraitExclusion(t *testing.T) {
+	filter, err := (Filter{
+		WorkTypes:        []string{"painting"},
+		Subjects:         []string{"vessel"},
+		ExcludeTags:      []string{"portrait"},
+		PublicDomainOnly: false,
+		publicDomainProvided: true,
+	}).Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ship := validArtwork("vam", "1")
+	ship.WorkTypes = []string{"Oil painting"}
+	ship.Title = "Tall Ship Entering Sydney Harbour"
+	ship.Subjects = nil
+	if !filter.Matches(ship) {
+		t.Fatal("normalized work type 'Oil painting' and synonym 'ship' for 'vessel' did not match")
+	}
+
+	metPainting := validArtwork("met", "2")
+	metPainting.WorkTypes = []string{"Paintings"}
+	metPainting.Title = "Sailing Boat off the Coast"
+	metPainting.Subjects = nil
+	if !filter.Matches(metPainting) {
+		t.Fatal("Met plural 'Paintings' did not match canonical 'painting'")
+	}
+
+	portrait := validArtwork("met", "3")
+	portrait.WorkTypes = []string{"Paintings"}
+	portrait.Title = "Portrait of a Naval Captain with Ship"
+	portrait.Subjects = []string{"vessel"}
+	if filter.Matches(portrait) {
+		t.Fatal("portrait title was not excluded by excludeTags=['portrait']")
+	}
+}
+
+func TestSearchQueriesAndCountryCodes(t *testing.T) {
+	taxonomy := DefaultTaxonomy()
+	queries := taxonomy.SearchQueries("cleveland", []string{"vessel", "settlement"})
+	if contains(queries, "vessel") {
+		t.Fatalf("SearchQueries should not query raw 'vessel' (returns pottery): %#v", queries)
+	}
+	if !contains(queries, "ship") || !contains(queries, "city") {
+		t.Fatalf("expected 'ship' and 'city' in %#v", queries)
+	}
+	smkQueries := taxonomy.SearchQueries("smk", []string{"landscape", "harbour"})
+	if !contains(smkQueries, "landskab") || !contains(smkQueries, "havn") {
+		t.Fatalf("expected Danish search terms for SMK: %#v", smkQueries)
+	}
+	codes := CountryCodes("Australian (born England)", "Sydney, New South Wales")
+	if !contains(codes, "AU") || !contains(codes, "GB") {
+		t.Fatalf("expected AU and GB in %#v", codes)
+	}
+}
 func contains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {

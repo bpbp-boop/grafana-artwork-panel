@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { AppRootProps } from '@grafana/data';
 import { getBackendSrv } from '@grafana/runtime';
 import { Alert, Button, Field, Input, Stack, Text } from '@grafana/ui';
-import { DEFAULT_PROVIDERS } from '../panel/options';
+import { DEFAULT_PROVIDERS, PROVIDER_LABELS } from '../panel/options';
 import { grafanaApiPath } from '../panel/urls';
 
 export interface ArtworkAppOptions {
@@ -12,10 +12,7 @@ export interface ArtworkAppOptions {
 }
 
 const APP_ID = 'boden-artwork-app';
-const names: Record<string, string> = {
-  cleveland: 'Cleveland Museum of Art', smk: 'SMK — National Gallery of Denmark', artic: 'Art Institute of Chicago',
-  met: 'The Metropolitan Museum of Art', vam: 'Victoria and Albert Museum',
-};
+const names: Record<string, string> = PROVIDER_LABELS;
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 export function AppConfig({ meta }: AppRootProps<ArtworkAppOptions>) {
@@ -58,7 +55,7 @@ export function AppConfig({ meta }: AppRootProps<ArtworkAppOptions>) {
   return (
     <Stack direction="column" gap={2}>
       <Text element="h2">Artwork app configuration</Text>
-      <Alert severity="info" title="Internal unsigned distribution">The five built-in providers work without credentials.</Alert>
+      <Alert severity="info" title="Internal unsigned distribution">All built-in museum and library providers work without API credentials.</Alert>
       <Field label="Enabled providers" description="Comma-separated provider IDs; panels can further limit this list.">
         <Input value={providers.join(', ')} onChange={(event) => setProviders(event.currentTarget.value.split(',').map((item) => item.trim()).filter(Boolean))} aria-label="Enabled providers" />
       </Field>

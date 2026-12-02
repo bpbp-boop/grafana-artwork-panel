@@ -5,5 +5,5 @@ import "embed"
 
 // Files is the immutable application data set.
 //
-//go:embed taxonomy/*.json provider-fixtures/*/*.json
+//go:embed taxonomy/*.json provider-fixtures/*/*.json packs/*.json.gz
 var Files embed.FS

@@ -10,12 +10,12 @@ function stable(value: unknown): string {
 }
 
 /** Stable canonical payload used for rotation isolation and backend cache keys. */
-export function canonicalFilterJson(options: ArtworkPanelOptions): string {
-  return stable(filterPayload(options));
+export function canonicalFilterJson(options: ArtworkPanelOptions, panelSize?: { width: number; height: number }): string {
+  return stable(filterPayload(options, panelSize));
 }
 
-export async function filterFingerprint(options: ArtworkPanelOptions): Promise<string> {
-  const input = new TextEncoder().encode(canonicalFilterJson(options));
+export async function filterFingerprint(options: ArtworkPanelOptions, panelSize?: { width: number; height: number }): Promise<string> {
+  const input = new TextEncoder().encode(canonicalFilterJson(options, panelSize));
   if (globalThis.crypto?.subtle) {
     const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');

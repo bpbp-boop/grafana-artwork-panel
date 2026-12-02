@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	appdata "github.com/boden/grafana-artwork-panel/data"
 )
@@ -26,9 +27,12 @@ type Taxonomy struct {
 	version       string
 	aliases       map[string]string
 	parents       map[string][]string
+	children      map[string][]string
+	synonyms      map[string][]string
 	presets       map[string][]string
 	regions       map[string][]string
 	countryRegion map[string][]string
+	matchCache    sync.Map
 }
 
 func LoadTaxonomy(raw []byte) (*Taxonomy, error) {
@@ -39,7 +43,16 @@ func LoadTaxonomy(raw []byte) (*Taxonomy, error) {
 	if file.Version == "" {
 		return nil, fmt.Errorf("taxonomy version is required")
 	}
-	t := &Taxonomy{version: file.Version, aliases: map[string]string{}, parents: map[string][]string{}, presets: map[string][]string{}, regions: map[string][]string{}, countryRegion: map[string][]string{}}
+	t := &Taxonomy{
+		version:       file.Version,
+		aliases:       map[string]string{},
+		parents:       map[string][]string{},
+		children:      map[string][]string{},
+		synonyms:      map[string][]string{},
+		presets:       map[string][]string{},
+		regions:       map[string][]string{},
+		countryRegion: map[string][]string{},
+	}
 	for _, term := range file.Terms {
 		id := normalize(term.ID)
 		if id == "" {
@@ -49,6 +62,7 @@ func LoadTaxonomy(raw []byte) (*Taxonomy, error) {
 			return nil, fmt.Errorf("duplicate taxonomy term %q", id)
 		}
 		t.parents[id] = normalizedSet(term.Parents)
+		t.synonyms[id] = normalizedSet(term.Synonyms)
 		for _, alias := range append(term.Synonyms, id) {
 			alias = normalize(alias)
 			if existing, exists := t.aliases[alias]; exists && existing != id {
@@ -62,7 +76,11 @@ func LoadTaxonomy(raw []byte) (*Taxonomy, error) {
 			if _, ok := t.parents[parent]; !ok {
 				return nil, fmt.Errorf("term %q has unknown parent %q", id, parent)
 			}
+			t.children[parent] = append(t.children[parent], id)
 		}
+	}
+	for parent, kids := range t.children {
+		t.children[parent] = normalizedSet(kids)
 	}
 	for preset, terms := range file.Presets {
 		canonical := make([]string, 0, len(terms))
@@ -164,5 +182,130 @@ func (t *Taxonomy) RegionsForCountries(countries []string) []string {
 		out = append(out, region)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// MatchTerms expands a canonical subject downward to itself, its child terms,
+// and their synonyms so local title/tag matching works reliably even when
+// museums don't use the exact canonical ID (e.g., "ship" for "vessel").
+func (t *Taxonomy) MatchTerms(subjects []string) []string {
+	if len(subjects) == 0 {
+		return nil
+	}
+	cacheKey := strings.Join(subjects, "\x00")
+	if cached, ok := t.matchCache.Load(cacheKey); ok {
+		return cached.([]string)
+	}
+	seen := map[string]struct{}{}
+	var walk func(string)
+	walk = func(id string) {
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		for _, syn := range t.synonyms[id] {
+			seen[syn] = struct{}{}
+		}
+		for _, child := range t.children[id] {
+			walk(child)
+		}
+	}
+	for _, raw := range subjects {
+		norm := normalize(raw)
+		if norm == "" {
+			continue
+		}
+		if presetTerms, ok := t.presets[norm]; ok {
+			for _, id := range presetTerms {
+				walk(id)
+			}
+			continue
+		}
+		if id, ok := t.aliases[norm]; ok {
+			walk(id)
+			continue
+		}
+		seen[norm] = struct{}{}
+	}
+	out := make([]string, 0, len(seen))
+	for term := range seen {
+		out = append(out, term)
+	}
+	sort.Strings(out)
+	t.matchCache.Store(cacheKey, out)
+	return out
+}
+
+// SearchQueries converts canonical subject IDs into high-recall, museum-friendly
+// query words. For example, "vessel" becomes "ship" rather than "vessel" (which
+// returns pottery), and SMK adds Danish keywords.
+func (t *Taxonomy) SearchQueries(providerID string, subjects []string) []string {
+	primaryBySubject := map[string][]string{
+		"landscape":        {"landscape"},
+		"coast":            {"coast"},
+		"mountain":         {"mountain"},
+		"river":            {"river"},
+		"pastoral":         {"pastoral"},
+		"maritime":         {"seascape", "marine"},
+		"harbour":          {"harbor", "harbour", "port"},
+		"vessel":           {"ship", "sailing ship", "boat"},
+		"shipwreck":        {"shipwreck"},
+		"settlement":       {"city", "town", "village"},
+		"city":             {"cityscape", "city"},
+		"town":             {"town"},
+		"village":          {"village"},
+		"architecture":     {"architecture", "cathedral", "bridge"},
+		"portrait":         {"portrait"},
+		"still-life":       {"still life"},
+		"animal":           {"animal"},
+		"historical-scene": {"historical", "battle"},
+	}
+	danishBySubject := map[string][]string{
+		"landscape":        {"landskab", "landscape"},
+		"coast":            {"kyst", "coast"},
+		"maritime":         {"marine", "hav", "seascape"},
+		"harbour":          {"havn", "harbour"},
+		"vessel":           {"skib", "ship"},
+		"settlement":       {"by", "city"},
+		"city":             {"by", "city"},
+		"town":             {"by", "town"},
+		"village":          {"landsby", "village"},
+		"architecture":     {"arkitektur", "kirke", "architecture"},
+		"portrait":         {"portræt", "portrait"},
+		"still-life":       {"stilleben", "still life"},
+		"animal":           {"dyr", "animal"},
+		"historical-scene": {"historie", "historical"},
+	}
+
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(term string) {
+		term = normalize(term)
+		if term != "" && !seen[term] {
+			seen[term] = true
+			out = append(out, term)
+		}
+	}
+	for _, subject := range subjects {
+		norm := normalize(subject)
+		if id, ok := t.aliases[norm]; ok {
+			norm = id
+		}
+		if providerID == "smk" {
+			if words, ok := danishBySubject[norm]; ok {
+				for _, w := range words {
+					add(w)
+				}
+				continue
+			}
+		}
+		if words, ok := primaryBySubject[norm]; ok {
+			for _, w := range words {
+				add(w)
+			}
+			continue
+		}
+		add(norm)
+	}
 	return out
 }
