@@ -3,7 +3,6 @@ import {
   CURATED_PRESETS,
   defaultOptions,
   DEFAULT_PROVIDERS,
-  MIN_DURATION_SECONDS,
   migrateOptions,
   PROVIDER_LABELS,
 } from './options';
@@ -17,7 +16,7 @@ const workTypeOptions = WORK_TYPES.map((value) => ({ value, label: value[0].toUp
 
 export const configurePanelOptions = (builder: PanelOptionsEditorBuilder<ArtworkPanelOptions>): void => {
   builder
-    .addNumberInput({ path: 'duration', name: 'Display duration', description: 'Minimum 10 seconds; dashboard refreshes do not restart this timer.', defaultValue: defaultOptions.duration, settings: { min: MIN_DURATION_SECONDS, step: 1 } })
+    .addNumberInput({ path: 'duration', name: 'Display duration', description: 'Minimum 10 seconds; dashboard refreshes do not restart this timer.', defaultValue: defaultOptions.duration, settings: { min: 1, step: 1 } })
     .addSelect({ path: 'durationUnit', name: 'Duration unit', defaultValue: defaultOptions.durationUnit, settings: { options: [{ value: 'seconds', label: 'Seconds' }, { value: 'minutes', label: 'Minutes' }, { value: 'hours', label: 'Hours' }] } })
     .addRadio({ path: 'transition', name: 'Transition', defaultValue: defaultOptions.transition, settings: { options: [{ value: 'none', label: 'None' }, { value: 'crossfade', label: 'Crossfade' }] } })
     .addSelect({ path: 'fit', name: 'Image fit', defaultValue: defaultOptions.fit, settings: { options: [{ value: 'contain', label: 'Contain' }, { value: 'cover', label: 'Cover' }, { value: 'natural', label: 'Natural size' }] } })

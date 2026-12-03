@@ -27,6 +27,28 @@ describe('panel options', () => {
     expect(durationSeconds({ duration: 1, durationUnit: 'seconds' })).toBe(10);
   });
 
+  it('preserves sub-10 minute and hour durations during option migration', () => {
+    const oneHour = migrateOptions({ duration: 1, durationUnit: 'hours' });
+    expect(oneHour.duration).toBe(1);
+    expect(durationSeconds(oneHour)).toBe(3600);
+
+    const fiveMinutes = migrateOptions({ duration: 5, durationUnit: 'minutes' });
+    expect(fiveMinutes.duration).toBe(5);
+    expect(durationSeconds(fiveMinutes)).toBe(300);
+
+    const thirtySecondsInMinutes = migrateOptions({ duration: 0.5, durationUnit: 'minutes' });
+    expect(thirtySecondsInMinutes.duration).toBe(0.5);
+    expect(durationSeconds(thirtySecondsInMinutes)).toBe(30);
+
+    const zeroMinutes = migrateOptions({ duration: 0, durationUnit: 'minutes' });
+    expect(zeroMinutes.duration).toBe(1);
+    expect(durationSeconds(zeroMinutes)).toBe(60);
+
+    const threeSeconds = migrateOptions({ duration: 3, durationUnit: 'seconds' });
+    expect(threeSeconds.duration).toBe(10);
+    expect(durationSeconds(threeSeconds)).toBe(10);
+  });
+
   it('applies curated presets and auto-matches panel orientation without mutating custom filters', () => {
     const classic = migrateOptions({ preset: 'classic-views' } as never);
     const widePayload = filterPayload(classic, { width: 1200, height: 600 });

@@ -173,9 +173,15 @@ export const defaultOptions: ArtworkPanelOptions = {
   schemaVersion: OPTION_SCHEMA_VERSION,
 };
 
-const clampDuration = (duration: unknown): number => {
+const durationUnitFactor = (unit: ArtworkPanelOptions['durationUnit']): number =>
+  unit === 'hours' ? 3600 : unit === 'minutes' ? 60 : 1;
+
+const clampDuration = (duration: unknown, unit: ArtworkPanelOptions['durationUnit']): number => {
   const value = typeof duration === 'number' && Number.isFinite(duration) ? duration : defaultOptions.duration;
-  return Math.max(MIN_DURATION_SECONDS, value);
+  if (value * durationUnitFactor(unit) >= MIN_DURATION_SECONDS) {
+    return value;
+  }
+  return unit === 'seconds' ? MIN_DURATION_SECONDS : 1;
 };
 
 const asStringArray = (value: unknown): string[] => {
@@ -232,12 +238,15 @@ export function migrateOptions(input: Partial<ArtworkPanelOptions> | null | unde
   delete normalized.interval;
   delete normalized.showMuseumName;
   const weights = asWeights(legacy.providerWeights);
+  const durationUnit: ArtworkPanelOptions['durationUnit'] =
+    legacy.durationUnit === 'minutes' || legacy.durationUnit === 'hours' ? legacy.durationUnit : 'seconds';
+  const hasLegacyInterval = typeof legacy.interval === 'number';
   return {
     ...defaultOptions,
     ...normalized,
     preset: validPreset(legacy.preset),
-    duration: clampDuration(typeof legacy.interval === 'number' ? legacy.interval : legacy.duration),
-    durationUnit: legacy.durationUnit === 'minutes' || legacy.durationUnit === 'hours' ? legacy.durationUnit : 'seconds',
+    duration: clampDuration(hasLegacyInterval ? legacy.interval : legacy.duration, hasLegacyInterval ? 'seconds' : durationUnit),
+    durationUnit: hasLegacyInterval ? 'seconds' : durationUnit,
     transition: legacy.transition === 'none' ? 'none' : 'crossfade',
     fit: legacy.fit === 'cover' || legacy.fit === 'natural' ? legacy.fit : 'contain',
     showMuseum: typeof legacy.showMuseumName === 'boolean' ? legacy.showMuseumName : typeof legacy.showMuseum === 'boolean' ? legacy.showMuseum : true,
@@ -248,8 +257,7 @@ export function migrateOptions(input: Partial<ArtworkPanelOptions> | null | unde
 }
 
 export function durationSeconds(options: Pick<ArtworkPanelOptions, 'duration' | 'durationUnit'>): number {
-  const factor = options.durationUnit === 'hours' ? 3600 : options.durationUnit === 'minutes' ? 60 : 1;
-  return Math.max(MIN_DURATION_SECONDS, options.duration * factor);
+  return Math.max(MIN_DURATION_SECONDS, options.duration * durationUnitFactor(options.durationUnit));
 }
 
 export function panelOrientation(width: number, height: number): Orientation {

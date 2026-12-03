@@ -17,10 +17,10 @@ import { AbsoluteDeadlineTimer } from './timer';
 import {
   blockKey,
   markDisplayed,
-  newRotationState,
   nextUnseen,
   reconcileRotationState,
 } from './shuffle';
+import { advanceRotationCandidate, cappedNextChangeAt } from './rotation';
 import type { Artwork, ArtworkPanelOptions, CatalogResponse, ProviderHealth, RotationState } from './types';
 
 interface ArtworkPanelProps extends PanelProps<ArtworkPanelOptions> {}
@@ -68,7 +68,6 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   const theme = useTheme2();
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [message, setMessage] = useState('');
-  const [catalog, setCatalog] = useState<CatalogResponse>();
   const [eligibleCount, setEligibleCount] = useState(0);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [current, setCurrent] = useState<Artwork>();
@@ -89,8 +88,10 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   const pausedDeadlineRef = useRef<number>();
   const dimensionsRef = useRef({ width, height });
   dimensionsRef.current = { width, height };
-  const prefetchedRef = useRef<{ key: string; artwork: Artwork; imageUrl: string }>();
+  const prefetchedRef = useRef<{ snapshot: string; key: string; artwork: Artwork; imageUrl: string }>();
   const requestRevision = useRef(0);
+  const advanceRevision = useRef(0);
+  const lastDurationSecondsRef = useRef(durationSeconds(options));
 
   // Only re-key catalog loads when the effective filter or auto-orientation bucket
   // actually changes — dashboard refreshes and display-only tweaks must not reload.
@@ -99,7 +100,19 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     () => (orientationBucket === 'landscape' ? { width: 16, height: 9 } : orientationBucket === 'portrait' ? { width: 9, height: 16 } : { width: 10, height: 10 }),
     [orientationBucket]
   );
+  const effectivePanelSizeRef = useRef(effectivePanelSize);
+  effectivePanelSizeRef.current = effectivePanelSize;
   const filterKey = useMemo(() => canonicalFilterJson(options, effectivePanelSize), [options, effectivePanelSize]);
+
+  function scheduleNextAdvance(deadline: number): void {
+    timerRef.current.start(deadline, () => {
+      const latestRotation = rotationRef.current;
+      const latestCatalog = catalogRef.current;
+      if (latestRotation && latestCatalog) {
+        void advance(latestRotation, latestCatalog);
+      }
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -124,7 +137,6 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
           resourceClient.health().catch(() => undefined),
         ]);
         if (cancelled || revision !== requestRevision.current) {return;}
-        setCatalog(nextCatalog);
         catalogRef.current = nextCatalog;
         setHealth(healthResponse?.providers ?? []);
         setEligibleCount(nextCatalog.count);
@@ -177,13 +189,16 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
           if (isCancelled || cancelledRef.current) {return;}
           setCurrent(artwork);
           setCurrentImage(imageUrl);
-          rotation.nextChangeAt = preferredKey && rotation.nextChangeAt > Date.now() ? rotation.nextChangeAt : Date.now() + durationSeconds(activeOptions) * 1000;
+          rotation.nextChangeAt = cappedNextChangeAt(
+            Date.now(),
+            durationSeconds(activeOptions) * 1000,
+            Boolean(preferredKey),
+            rotation.nextChangeAt
+          );
           setStatus('ready');
           markDisplayed(rotation, key);
           if (!manualPausedRef.current) {
-            timerRef.current.start(rotation.nextChangeAt, () => {
-              void advance(rotation, nextCatalog);
-            });
+            scheduleNextAdvance(rotation.nextChangeAt);
           }
           void prefetchNext(rotation, nextCatalog);
           return;
@@ -202,6 +217,7 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     return () => {
       cancelled = true;
       cancelledRef.current = true;
+      advanceRevision.current += 1;
       prefetchedRef.current = undefined;
       timerRef.current.stop();
     };
@@ -224,17 +240,19 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
   }, [width, height, current?.key, options.fit]);
 
   useEffect(() => {
-    const timer = timerRef.current;
-    if (status !== 'ready' || manualPaused) {return;}
-    const deadline = timer.getDeadline();
-    if (deadline !== undefined) {
-      timer.start(Date.now() + durationSeconds(options) * 1000, () => {
-        const rotation = rotationRef.current;
-        const activeCatalog = catalogRef.current;
-        if (rotation && activeCatalog) {void advance(rotation, activeCatalog);}
-      });
+    const nextDurationSec = durationSeconds(options);
+    if (lastDurationSecondsRef.current === nextDurationSec) {return;}
+    lastDurationSecondsRef.current = nextDurationSec;
+    if (status !== 'ready' || manualPausedRef.current) {return;}
+    const rotation = rotationRef.current;
+    const activeCatalog = catalogRef.current;
+    if (!rotation || !activeCatalog) {return;}
+    const deadline = Date.now() + nextDurationSec * 1000;
+    rotation.nextChangeAt = deadline;
+    scheduleNextAdvance(deadline);
+    if (fingerprintRef.current) {
+      void rotationStorage.save(rotationKey(dashboardUidFromLocation(), id, fingerprintRef.current), rotation);
     }
-    return () => timer.stop();
   }, [options.duration, options.durationUnit]);
 
   useEffect(() => {
@@ -245,76 +263,104 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
+  async function refreshCatalogForRotation(currentRotation: RotationState): Promise<{ rotation: RotationState; catalog: CatalogResponse } | undefined> {
+    const activeOptions = optionsRef.current;
+    const freshCatalog = await resourceClient.createCatalog(activeOptions, effectivePanelSizeRef.current);
+    if (cancelledRef.current || !freshCatalog.keys?.length) {return undefined;}
+    catalogRef.current = freshCatalog;
+    setEligibleCount(freshCatalog.count);
+    setWarnings(freshCatalog.warnings ?? []);
+    const dashboardUid = dashboardUidFromLocation();
+    const blocked = loadBlockedKeys(dashboardUid, id);
+    const { state: reconciled } = reconcileRotationState(
+      currentRotation,
+      fingerprintRef.current,
+      freshCatalog.snapshot,
+      freshCatalog.keys,
+      activeOptions.weightMode,
+      activeOptions.providerWeights,
+      Date.now(),
+      freshCatalog.artists,
+      blocked
+    );
+    rotationRef.current = reconciled;
+    prefetchedRef.current = undefined;
+    return { rotation: reconciled, catalog: freshCatalog };
+  }
+
   async function prefetchNext(rotation: RotationState, nextCatalog: CatalogResponse): Promise<void> {
     const blocked = rotation.blocked ?? [];
     const key = rotation.queue.slice(rotation.cursor).find((candidate) => !rotation.quarantined.includes(candidate) && !blocked.includes(candidate));
-    if (!key || prefetchedRef.current?.key === key) {return;}
+    if (!key || (prefetchedRef.current?.key === key && prefetchedRef.current.snapshot === nextCatalog.snapshot)) {return;}
     try {
       const { provider, id: providerId } = candidateParts(key);
       const artwork = nextCatalog.artworks?.find((item) => item.key === key) ?? await resourceClient.artwork(nextCatalog.snapshot, provider, providerId);
       const dimensions = imageSize(dimensionsRef.current.width, dimensionsRef.current.height);
       const imageUrl = resourceClient.imageUrl(provider, providerId, optionsRef.current.fit, dimensions.width, dimensions.height);
       await preloadImage(imageUrl);
-      if (!cancelledRef.current) {prefetchedRef.current = { key, artwork, imageUrl };}
+      if (!cancelledRef.current) {prefetchedRef.current = { snapshot: nextCatalog.snapshot, key, artwork, imageUrl };}
     } catch {
-      // The normal advance path quarantines this key and tries another record.
+      // The normal advance path handles snapshot refreshes or quarantining this key.
     }
   }
 
   async function advance(rotation: RotationState, nextCatalog: CatalogResponse): Promise<void> {
-    const key = nextUnseen(rotation);
-    if (!key) {
-      const activeOptions = optionsRef.current;
-      const replacement = newRotationState(
-        fingerprintRef.current,
-        nextCatalog.snapshot,
-        nextCatalog.keys ?? [],
-        activeOptions.weightMode,
-        activeOptions.providerWeights,
-        Date.now(),
-        rotation.lastDisplayed,
-        undefined,
-        nextCatalog.artists,
-        rotation.blocked ?? []
-      );
-      rotationRef.current = replacement;
-      const firstKey = nextUnseen(replacement);
-      if (firstKey) {await showReplacement(replacement, nextCatalog, firstKey);}
+    const revision = ++advanceRevision.current;
+    timerRef.current.stop();
+    const activeOptions = optionsRef.current;
+
+    const { result, rotation: finalRotation, catalog: finalCatalog } = await advanceRotationCandidate({
+      rotation,
+      catalog: nextCatalog,
+      fingerprint: fingerprintRef.current,
+      weightMode: activeOptions.weightMode,
+      providerWeights: activeOptions.providerWeights,
+      isAborted: () => cancelledRef.current || revision !== advanceRevision.current,
+      onRotationUpdated: (updated) => {
+        rotationRef.current = updated;
+      },
+      loadCandidate: async (key, activeCatalog) => {
+        const currentOptions = optionsRef.current;
+        const prepared =
+          prefetchedRef.current?.key === key && prefetchedRef.current.snapshot === activeCatalog.snapshot
+            ? prefetchedRef.current
+            : undefined;
+        prefetchedRef.current = undefined;
+        if (prepared) {
+          return { artwork: prepared.artwork, imageUrl: prepared.imageUrl };
+        }
+        const { provider, id: providerId } = candidateParts(key);
+        const artwork = activeCatalog.artworks?.find((item) => item.key === key) ?? await resourceClient.artwork(activeCatalog.snapshot, provider, providerId);
+        const dimensions = imageSize(dimensionsRef.current.width, dimensionsRef.current.height);
+        const imageUrl = resourceClient.imageUrl(provider, providerId, currentOptions.fit, dimensions.width, dimensions.height);
+        await preloadImage(imageUrl);
+        return { artwork, imageUrl };
+      },
+      refreshCatalog: (currentRotation) => refreshCatalogForRotation(currentRotation),
+    });
+
+    if (cancelledRef.current || revision !== advanceRevision.current) {return;}
+
+    if (result) {
+      setCurrent(result.loaded.artwork);
+      setCurrentImage(result.loaded.imageUrl);
+      markDisplayed(result.rotation, result.key);
+      result.rotation.nextChangeAt = Date.now() + durationSeconds(optionsRef.current) * 1000;
+      if (!manualPausedRef.current) {
+        scheduleNextAdvance(result.rotation.nextChangeAt);
+      }
+      void prefetchNext(result.rotation, result.catalog);
+      await rotationStorage.save(rotationKey(dashboardUidFromLocation(), id, fingerprintRef.current), result.rotation);
       return;
     }
-    await showReplacement(rotation, nextCatalog, key);
-  }
 
-  async function showReplacement(rotation: RotationState, nextCatalog: CatalogResponse, key = rotation.lastDisplayed): Promise<void> {
-    if (!key) {return;}
-    try {
-      const activeOptions = optionsRef.current;
-      const prepared = prefetchedRef.current?.key === key ? prefetchedRef.current : undefined;
-      prefetchedRef.current = undefined;
-      let artwork: Artwork;
-      let imageUrl: string;
-      if (prepared) {
-        artwork = prepared.artwork;
-        imageUrl = prepared.imageUrl;
-      } else {
-        const { provider, id: providerId } = candidateParts(key);
-        artwork = nextCatalog.artworks?.find((item) => item.key === key) ?? await resourceClient.artwork(nextCatalog.snapshot, provider, providerId);
-        const dimensions = imageSize(dimensionsRef.current.width, dimensionsRef.current.height);
-        imageUrl = resourceClient.imageUrl(provider, providerId, activeOptions.fit, dimensions.width, dimensions.height);
-        await preloadImage(imageUrl);
-      }
-      setCurrent(artwork);
-      setCurrentImage(imageUrl);
-      markDisplayed(rotation, key);
-      rotation.nextChangeAt = Date.now() + durationSeconds(activeOptions) * 1000;
-      if (!manualPausedRef.current) {
-        timerRef.current.start(rotation.nextChangeAt, () => void advance(rotation, nextCatalog));
-      }
-      void prefetchNext(rotation, nextCatalog);
-      await rotationStorage.save(rotationKey(dashboardUidFromLocation(), id, fingerprintRef.current), rotation);
-    } catch {
-      if (!rotation.quarantined.includes(key)) {rotation.quarantined.push(key);}
-      await advance(rotation, nextCatalog);
+    // Keep the currently visible artwork and retry automatically after the next interval
+    // instead of leaving the rotation timer permanently stopped after a transient failure.
+    if (!manualPausedRef.current) {
+      const retryAt = Date.now() + durationSeconds(optionsRef.current) * 1000;
+      finalRotation.nextChangeAt = retryAt;
+      catalogRef.current = finalCatalog;
+      scheduleNextAdvance(retryAt);
     }
   }
 
@@ -340,12 +386,14 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
       timerRef.current.stop();
     } else {
       const rotation = rotationRef.current;
-      const activeCatalog = catalogRef.current;
       const deadline = Date.now() + durationSeconds(optionsRef.current) * 1000;
-      if (rotation) {rotation.nextChangeAt = deadline;}
-      timerRef.current.start(deadline, () => {
-        if (rotation && activeCatalog) {void advance(rotation, activeCatalog);}
-      });
+      if (rotation) {
+        rotation.nextChangeAt = deadline;
+        if (fingerprintRef.current) {
+          void rotationStorage.save(rotationKey(dashboardUidFromLocation(), id, fingerprintRef.current), rotation);
+        }
+      }
+      scheduleNextAdvance(deadline);
     }
   }
 
@@ -390,17 +438,19 @@ export function ArtworkPanel({ options: rawOptions, width, height, id, title }: 
     onMouseEnter={() => {
       setHovered(true);
       if (options.pauseOnHover && !manualPaused) {
-        pausedDeadlineRef.current = timerRef.current.getDeadline();
+        const currentDeadline = timerRef.current.getDeadline();
+        if (currentDeadline !== undefined) {
+          pausedDeadlineRef.current = currentDeadline;
+        }
         timerRef.current.stop();
       }
     }}
     onMouseLeave={() => {
       setHovered(false);
-      if (options.pauseOnHover && !manualPaused && pausedDeadlineRef.current) {
-        timerRef.current.start(pausedDeadlineRef.current, () => {
-          const rotation = rotationRef.current;
-          if (rotation && catalog) {void advance(rotation, catalog);}
-        });
+      if (options.pauseOnHover && !manualPaused && status === 'ready') {
+        const deadline = pausedDeadlineRef.current ?? Date.now() + durationSeconds(optionsRef.current) * 1000;
+        pausedDeadlineRef.current = undefined;
+        scheduleNextAdvance(deadline);
       }
     }}
     style={{ position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', overflow: 'hidden', background, color: foreground }}
